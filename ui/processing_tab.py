@@ -65,6 +65,26 @@ class ProcessingTabMixin:
         # Uniformization tab content
         # Standard depth spacing
         ttk.Label(uniformization_tab, text="Standard Depth Spacing:", style='Card.TLabel').pack(anchor='w', padx=10, pady=(10, 5))
+        # Depth is written as metres or feet. Inches are only a way to type the spacing.
+        depth_unit_row = ttk.Frame(uniformization_tab)
+        depth_unit_row.pack(fill='x', padx=10, pady=(0, 4))
+        ttk.Label(depth_unit_row, text="Depth unit:").pack(side='left', padx=(0, 6))
+        self.depth_output_unit_var = tk.StringVar(value='m')
+        ttk.Radiobutton(
+            depth_unit_row, text="Metres", value='m',
+            variable=self.depth_output_unit_var, command=self._on_depth_output_unit_chosen,
+        ).pack(side='left', padx=(0, 8))
+        ttk.Radiobutton(
+            depth_unit_row, text="Feet", value='ft',
+            variable=self.depth_output_unit_var, command=self._on_depth_output_unit_chosen,
+        ).pack(side='left', padx=(0, 16))
+        ttk.Label(depth_unit_row, text="Spacing in:").pack(side='left', padx=(0, 6))
+        self.spacing_unit_var = tk.StringVar(value='m')
+        for _spacing_label, _spacing_value in (('m', 'm'), ('ft', 'ft'), ('in', 'in')):
+            ttk.Radiobutton(
+                depth_unit_row, text=_spacing_label, value=_spacing_value,
+                variable=self.spacing_unit_var, command=self._on_spacing_unit_chosen,
+            ).pack(side='left', padx=(0, 8))
         # Initialize with metric default here as well
         self.depth_spacing_var = tk.DoubleVar(value=0.1)
         # Presets and the Custom Spacing entry both write this variable, so

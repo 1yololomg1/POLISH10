@@ -2448,6 +2448,11 @@ class AdvancedPreprocessingApplication(WellLoadingMixin, AppUIMixin):
         self._depth_spacing_unit = 'm'
         self._depth_spacing_user_chosen = False
         self._depth_spacing_setting_default = False
+        # Depth unit and spacing unit follow the well until the window chooses.
+        self._depth_output_unit_user_chosen = False
+        self._depth_output_setting_default = False
+        self._spacing_unit_user_chosen = False
+        self._spacing_unit_setting_default = False
         self.rename_curves_var = tk.BooleanVar(value=True)
         self.null_value_var = tk.StringVar(value="-999.25")
         # Independent of rename and unit conversion. Default off so loading or
@@ -8094,53 +8099,10 @@ Your feedback contributes to software quality and reliability.
             self.fig._comparison_plot_objects = plot_objects
             self.fig._comparison_ax = ax  # Store for event handler
             
-            # Make legend items clickable for toggle
-            def on_legend_click(event):
-                """Toggle plot visibility when legend item is clicked"""
-                if not hasattr(self.fig, '_comparison_plot_objects'):
-                    return
-                    
-                stored_ax = self.fig._comparison_ax
-                stored_legend = self.fig._comparison_legend
-                stored_objects = self.fig._comparison_plot_objects
-                
-                if event.inaxes != stored_ax:
-                    return
-                
-                # Check if legend was clicked
-                if stored_legend.contains(event)[0]:
-                    handles = stored_legend.legendHandles
-                    texts = [t.get_text() for t in stored_legend.get_texts()]
-                    
-                    # Simple click detection on legend items
-                    clicked = False
-                    for handle, label in zip(handles, texts):
-                        # Toggle visibility based on label
-                        if label == 'Original':
-                            new_visibility = not stored_objects['original'].get_visible()
-                            stored_objects['original'].set_visible(new_visibility)
-                            if hasattr(handle, 'set_alpha'):
-                                handle.set_alpha(1.0 if new_visibility else 0.3)
-                            clicked = True
-                        elif label == 'Processed':
-                            new_visibility = not stored_objects['processed'].get_visible()
-                            stored_objects['processed'].set_visible(new_visibility)
-                            if hasattr(handle, 'set_alpha'):
-                                handle.set_alpha(1.0 if new_visibility else 0.3)
-                            clicked = True
-                        elif 'changes' in stored_objects and label == LABEL_SIGNIFICANT_CHANGES:
-                            new_visibility = not stored_objects['changes'].get_visible()
-                            stored_objects['changes'].set_visible(new_visibility)
-                            if hasattr(handle, 'set_alpha'):
-                                handle.set_alpha(1.0 if new_visibility else 0.3)
-                            clicked = True
-                    
-                    if clicked:
-                        # Redraw
-                        self.fig.canvas.draw_idle()
-            
-            # Connect click event to legend
-            self.fig.canvas.mpl_connect('button_press_event', on_legend_click)
+            # The axes are rebuilt below, which connects the handler again.
+            # A click toggles only the entry it hits. See
+            # _toggle_comparison_legend_entry.
+            _connect_comparison_legend_toggle(self.fig)
             
             # Add statistics comparison panels below plot
             from matplotlib.gridspec import GridSpec
@@ -8203,8 +8165,8 @@ Your feedback contributes to software quality and reliability.
             self.fig._comparison_plot_objects = plot_objects
             self.fig._comparison_ax = ax
             
-            # Reconnect toggle handler
-            self.fig.canvas.mpl_connect('button_press_event', on_legend_click)
+            # Drop the handler connected on the first drawing and keep one.
+            _connect_comparison_legend_toggle(self.fig)
             
             # Statistics panels (side-by-side below plot)
             valid_orig = original[~np.isnan(original)]
@@ -10091,12 +10053,111 @@ Your feedback contributes to software quality and reliability.
             self.root.after(0, lambda: self.status_label.config(text="Environmental corrections failed - continuing without corrections"))
             self.log_processing("Continuing without environmental corrections...")
     
+    def _chosen_depth_output_unit(self) -> str:
+        """The depth unit selected in the window, or the well's own unit."""
+        radio = getattr(self, 'depth_output_unit_var', None)
+        if radio is not None and radio.get() in ('m', 'ft'):
+            return radio.get()
+        return self._current_depth_unit()
+
+    def _depth_column_name(self):
+        """Name of the depth column in the frame being processed, if there is one."""
+        frame = self.processed_data if self.processed_data is not None else self.current_data
+        if frame is None:
+            return None
+        info = self.curve_info if isinstance(getattr(self, 'curve_info', None), dict) else {}
+        for column in frame.columns:
+            kind = str(info.get(column, {}).get('curve_type', '')).upper()
+            if 'DEPTH' in kind or str(column).upper() in ('DEPT', 'DEPTH', 'MD', 'TVD', 'TVDSS'):
+                return column
+        return None
+
+    def _apply_chosen_depth_unit(self) -> None:
+        """Convert the depth column when the window asks for the other unit.
+
+        This runs after unit standardization and before resampling, so gap
+        thresholds and filter windows that follow also see the new unit.
+        1 ft = 0.3048 m exactly. The depth curve's unit becomes F or M.
+        Choosing the well's own unit leaves the column unchanged. Other
+        curves, including elevations, are not converted.
+        """
+        if self.processed_data is None:
+            return
+        target = self._chosen_depth_output_unit()
+        current = self._current_depth_unit()
+        if target == current:
+            return
+        column = self._depth_column_name()
+        if column is None or column not in self.processed_data.columns:
+            return
+        from decimal import Decimal
+        feet = Decimal('0.3048')
+        converted = []
+        for value in pd.to_numeric(self.processed_data[column], errors='coerce'):
+            if pd.isna(value):
+                converted.append(np.nan)
+                continue
+            number = Decimal(str(value))
+            if current == 'm' and target == 'ft':
+                number = number / feet
+            elif current == 'ft' and target == 'm':
+                number = number * feet
+            converted.append(float(number))
+        self.processed_data[column] = converted
+        new_unit = 'F' if target == 'ft' else 'M'
+        info = self.curve_info.get(column)
+        if not isinstance(info, dict):
+            info = {}
+            self.curve_info[column] = info
+        info['unit'] = new_unit
+        self.log_processing(
+            f"Depth unit changed from {current} to {target}; "
+            f"{column} is now {new_unit} (1 ft = 0.3048 m)."
+        )
+
+    def _on_depth_output_unit_chosen(self) -> None:
+        """Remember a depth-unit click. Spacing follows it until the user picks one."""
+        if getattr(self, '_depth_output_setting_default', False):
+            return
+        self._depth_output_unit_user_chosen = True
+        if getattr(self, '_spacing_unit_user_chosen', False):
+            return
+        unit = self.depth_output_unit_var.get()
+        self._depth_spacing_unit = unit
+        self._apply_depth_spacing_unit_labels(unit)
+
+    def _on_spacing_unit_chosen(self) -> None:
+        """Remember a spacing-unit click and show that unit's presets."""
+        if getattr(self, '_spacing_unit_setting_default', False):
+            return
+        unit = self.spacing_unit_var.get()
+        self._spacing_unit_user_chosen = True
+        self._depth_spacing_unit = unit
+        self._apply_depth_spacing_unit_labels(unit)
+
+    def _sync_depth_output_unit_default(self) -> None:
+        """Point the depth-unit choice at this well, unless the window chose one."""
+        if getattr(self, '_depth_output_unit_user_chosen', False):
+            return
+        radio = getattr(self, 'depth_output_unit_var', None)
+        if radio is None:
+            return
+        self._depth_output_setting_default = True
+        try:
+            radio.set(self._current_depth_unit())
+        finally:
+            self._depth_output_setting_default = False
+
     def _uniformize_data(self) -> None:
         """Rename/units and resampling are independent; resampling has its own switch."""
         if self.rename_curves_var.get() or self.standardize_units_var.get():
             self.root.after(0, lambda: self.status_label.config(text="Uniformizing data..."))
             self.log_processing("Starting data uniformization...")
             self.uniformize_curves()
+
+        # After unit standardization, before resampling and the gap thresholds
+        # that are computed once this method returns.
+        self._apply_chosen_depth_unit()
 
         resample_on = hasattr(self, 'resample_var') and self.resample_var.get()
         if resample_on:
@@ -11383,130 +11444,94 @@ Your feedback contributes to software quality and reliability.
         except Exception as e:
             messagebox.showerror(ERROR_TITLE_VISUALIZATION, f"Failed to create scatter plot: {str(e)}")
     
+    def _curve_values_for_3d(self, name):
+        """Return one curve as floats, preferring the processed result."""
+        result = None
+        if hasattr(self, "processing_results"):
+            result = self.processing_results.get(name)
+        if isinstance(result, dict) and "final_data" in result:
+            values = np.asarray(result["final_data"], dtype=float)
+        elif self.processed_data is not None and name in self.processed_data.columns:
+            values = np.asarray(self.processed_data[name], dtype=float)
+        elif self.current_data is not None and name in self.current_data.columns:
+            values = np.asarray(self.current_data[name], dtype=float)
+        else:
+            return None
+        if hasattr(self, "_convert_nulls_to_nan"):
+            values = np.asarray(self._convert_nulls_to_nan(values), dtype=float)
+        return values
+
+    def _render_log_3d(self, fig, primary, secondary, third):
+        """Draw one 3D view. Both the embedded plot and the popup call this.
+
+        Primary is x, Secondary is y, depth is z. The Third curve colours the
+        points when it is present; otherwise the colour is depth. Returns the
+        axes, or None when the two curves or the depth cannot be drawn.
+        """
+        if self.processed_data is None or not primary or not secondary:
+            return None
+        if primary not in self.processed_data.columns or secondary not in self.processed_data.columns:
+            return None
+        x_values = self._curve_values_for_3d(primary)
+        y_values = self._curve_values_for_3d(secondary)
+        if x_values is None or y_values is None:
+            return None
+        depth_name = None
+        frame = self.processed_data
+        info = self.curve_info if isinstance(getattr(self, "curve_info", None), dict) else {}
+        for column in frame.columns:
+            kind = str(info.get(column, {}).get("curve_type", "")).upper()
+            if "DEPTH" in kind or str(column).upper() in ("DEPT", "DEPTH", "MD", "TVD", "TVDSS"):
+                depth_name = column
+                break
+        if depth_name is None:
+            depth_values = np.arange(len(x_values), dtype=float)
+            depth_unit = ""
+        else:
+            depth_values = np.asarray(frame[depth_name], dtype=float)
+            raw_unit = info.get(depth_name, {}).get("unit", "")
+            depth_unit = "" if raw_unit is None else str(raw_unit)
+        x_unit = str(info.get(primary, {}).get("unit", "") or "")
+        y_unit = str(info.get(secondary, {}).get("unit", "") or "")
+        color = None
+        color_name = None
+        color_unit = None
+        if third and third in frame.columns and third not in (primary, secondary, depth_name):
+            color = self._curve_values_for_3d(third)
+            color_name = third
+            color_unit = str(info.get(third, {}).get("unit", "") or "")
+        return draw_log_3d(
+            fig,
+            x_values,
+            y_values,
+            depth_values,
+            primary,
+            x_unit,
+            secondary,
+            y_unit,
+            depth_unit,
+            color=color,
+            color_name=color_name,
+            color_unit=color_unit,
+        )
+
     def plot_3d_visualization(self, curve: str):
-        """Create a 3D visualization with 3 curves plus depth (industry standard)"""
+        """Draw the embedded 3D view. The Third curve sets the colour."""
         try:
-            # Get secondary and tertiary curves
             curve2 = self.viz_curve2_var.get()
-            curve3 = self.viz_curve3_var.get()
-            
-            if not curve2 or curve2 not in self.processed_data.columns:
+            curve3 = self.viz_curve3_var.get() if hasattr(self, "viz_curve3_var") else ""
+            if self.processed_data is None or not curve2 or curve2 not in self.processed_data.columns:
                 messagebox.showwarning("Warning", "Please select a valid secondary curve for 3D visualization")
                 return
-                
-            if not curve3 or curve3 not in self.processed_data.columns:
-                messagebox.showwarning("Warning", "Please select a valid third curve for 3D visualization")
+            if not curve or curve not in self.processed_data.columns:
+                messagebox.showwarning("Warning", f"Curve '{curve}' not found in data")
                 return
-            
-            # Check if curves have been processed, otherwise use original data
-            curves_data = {}
-            curves_status = {}
-            
-            for curve_name in [curve, curve2, curve3]:
-                if curve_name in self.processing_results:
-                    curves_data[curve_name] = self.processing_results[curve_name]['final_data']
-                    curves_status[curve_name] = 'processed'
-                elif self.current_data is not None and curve_name in self.current_data.columns:
-                    curves_data[curve_name] = self.current_data[curve_name].values
-                    curves_status[curve_name] = 'original'
-                else:
-                    messagebox.showwarning("Warning", f"Curve '{curve_name}' not found in data")
-                    return
-            
-            curve1_data = curves_data[curve]
-            curve2_data = curves_data[curve2]
-            curve3_data = curves_data[curve3]
-            
-            # Ensure we have a valid figure with good size for 3D visualization
             self.ensure_figure_exists()
             self.fig.set_size_inches(12, 10)
-            
-            # Create 3D subplot
-            ax = self.fig.add_subplot(111, projection='3d')
-            
-            # Find depth curve if available
-            depth_curve = None
-            for col in self.processed_data.columns:
-                curve_type = self.curve_info.get(col, {}).get('curve_type', '')
-                if 'DEPTH' in curve_type:
-                    depth_curve = col
-                    break
-            
-            # Use depth for Z-axis if available, otherwise use index
-            if depth_curve:
-                depth = self.processed_data[depth_curve].values
-                depth_unit = self.curve_info.get(depth_curve, {}).get('unit', 'm')
-                z_label = f'Depth ({depth_unit})'
-                # Get actual depth range for proper axis limits
-                depth_min, depth_max = self._get_depth_limits(depth)
-            else:
-                depth = np.arange(len(curve1_data))
-                z_label = 'Depth (index)'
-                depth_min, depth_max = self._get_depth_limits(depth)
-            
-            # Convert null values to NaN for proper visualization
-            curve1_plot = self._convert_nulls_to_nan(curve1_data)
-            curve2_plot = self._convert_nulls_to_nan(curve2_data)
-            curve3_plot = self._convert_nulls_to_nan(curve3_data)
-            
-            # Filter out NaN values for all three curves
-            valid_mask = (~np.isnan(curve1_plot) & 
-                         ~np.isnan(curve2_plot) & 
-                         ~np.isnan(curve3_plot))
-            if not np.any(valid_mask):
+            if self._render_log_3d(self.fig, curve, curve2, curve3) is None:
                 messagebox.showwarning("Warning", "No valid data points for 3D visualization")
                 return
-            
-            valid_x = curve1_plot[valid_mask]
-            valid_y = curve2_plot[valid_mask]
-            valid_z = curve3_plot[valid_mask]
-            valid_depth = depth[valid_mask]
-            
-            # Get industry-standard colors
-            colors = PHYSICAL_CONSTANTS.VISUALIZATION_COLORS["3D_SCATTER"]
-            
-            # CRITICAL: Set axis limits to ACTUAL data range
-            ax.set_zlim(depth_max, depth_min)  # Inverted for depth
-            
-            # Create 3D scatter plot with industry-standard coloring
-            # Use depth for color mapping (industry standard)
-            scatter = ax.scatter(valid_x, valid_y, valid_z, c=valid_depth, 
-                                cmap=PHYSICAL_CONSTANTS.COLORMAP_STANDARDS["depth"], 
-                                s=30, alpha=0.8, marker='o', edgecolors='black', linewidth=0.5)
-            
-            # Add professional color bar
-            cbar = self.fig.colorbar(scatter, ax=ax, pad=0.1, shrink=0.8)
-            cbar.set_label(f'Depth ({depth_unit})', fontsize=12, fontweight='bold')
-            cbar.ax.tick_params(labelsize=10)
-            
-            # Set professional labels with units
-            curve1_unit = self.curve_info.get(curve, {}).get("unit", "UNIT")
-            curve2_unit = self.curve_info.get(curve2, {}).get("unit", "UNIT")
-            curve3_unit = self.curve_info.get(curve3, {}).get("unit", "UNIT")
-            
-            ax.set_xlabel(f'{curve} ({curve1_unit})', fontsize=12, fontweight='bold')
-            ax.set_ylabel(f'{curve2} ({curve2_unit})', fontsize=12, fontweight='bold')
-            ax.set_zlabel(f'{curve3} ({curve3_unit})', fontsize=12, fontweight='bold')
-            
-            # Set professional title
-            status_text = "Processed" if all(s == 'processed' for s in curves_status.values()) else "Mixed Data"
-            title = f'3D Log Visualization: {curve} vs {curve2} vs {curve3} ({status_text})'
-            ax.set_title(title, fontsize=14, fontweight='bold', pad=20)
-            
-            # Add grid
-            ax.grid(True, alpha=0.3)
-            
-            # Set initial view angle
-            ax.view_init(elev=30, azim=45)
-            
-            # Invert Z-axis to show increasing depth downward (industry standard)
-            ax.invert_zaxis()
-            
-            # Add a line connecting points in sequence
-            ax.plot(valid_x, valid_y, valid_z, color='gray', alpha=0.5, linewidth=1)
-            
             self.fig.tight_layout()
-            
         except Exception as e:
             messagebox.showerror("3D Visualization Error", f"Failed to create 3D visualization: {str(e)}")
     def evaluate_curve_viability(self, curve_name: str, curve_data: np.ndarray) -> Tuple[str, float]:
@@ -12248,19 +12273,52 @@ Your feedback contributes to software quality and reliability.
                 return
 
             spacing = float(target_spacing)
-            # Keep the historical point count. np.arange drifts (159-19A's last
-            # depth at 0.1524 m is not on the step). Round to the coarser
-            # decimal of the start depth and the spacing.
-            n = len(np.arange(dmin, dmax + spacing / 2.0, spacing))
+            from decimal import Decimal, ROUND_HALF_UP
+            exact = getattr(self, '_depth_spacing_exact', None)
+            if not isinstance(exact, Decimal):
+                exact = Decimal(str(spacing))
+            fraction_text = format(exact, 'f')
+            fraction_places = 0
+            if '.' in fraction_text:
+                fraction_places = len(fraction_text.split('.', 1)[1].rstrip('0'))
+            recorded_spacing = spacing
+            if fraction_places > 6:
+                # 2 in = 1/6 ft, which is not a 6-decimal step. The grid is
+                # STRT + i * step exactly, then each depth and the recorded
+                # STEP are written to 6 decimals.
+                quantum = Decimal('0.000001')
+                written = exact.quantize(quantum, rounding=ROUND_HALF_UP)
+                start = Decimal(str(dmin))
+                stop = Decimal(str(dmax))
+                half = exact / Decimal(2)
+                points = []
+                index = 0
+                limit = max(len(depth_series) * 100, 2)
+                while start + (exact * index) <= stop + half:
+                    points.append(float((start + (exact * index)).quantize(quantum, rounding=ROUND_HALF_UP)))
+                    index += 1
+                    if index > limit:
+                        break
+                new_depth = np.asarray(points, dtype=float)
+                recorded_spacing = float(written)
+                self.log_processing(
+                    f"Depth spacing {fraction_text} has more than 6 decimal places; "
+                    f"depths and STEP are written to 6 decimals ({format(written, 'f')})."
+                )
+            else:
+                # Keep the historical point count. np.arange drifts (159-19A's last
+                # depth at 0.1524 m is not on the step). Round to the coarser
+                # decimal of the start depth and the spacing.
+                n = len(np.arange(dmin, dmax + spacing / 2.0, spacing))
 
-            def _decimal_places(number):
-                text = np.format_float_positional(number, unique=True, trim='-')
-                if '.' not in text:
-                    return 0
-                return len(text.split('.', 1)[1])
+                def _decimal_places(number):
+                    text = np.format_float_positional(number, unique=True, trim='-')
+                    if '.' not in text:
+                        return 0
+                    return len(text.split('.', 1)[1])
 
-            decimals = max(_decimal_places(dmin), _decimal_places(spacing))
-            new_depth = np.round(dmin + np.arange(n) * spacing, decimals)
+                decimals = max(_decimal_places(dmin), _decimal_places(spacing))
+                new_depth = np.round(dmin + np.arange(n) * spacing, decimals)
             resampled_df = pd.DataFrame({depth_column: new_depth})
 
             for col in self.processed_data.columns:
@@ -12284,7 +12342,7 @@ Your feedback contributes to software quality and reliability.
 
             self.processed_data = resampled_df
             # Export reads this per well. It is a spacing, not a curve result.
-            self.processing_results['resampled_spacing'] = spacing
+            self.processing_results['resampled_spacing'] = recorded_spacing
         except Exception as e:
             try:
                 self.log_processing(f"ERROR: Resampling failed: {e}")
@@ -12425,27 +12483,42 @@ Your feedback contributes to software quality and reliability.
         """
         depth_unit = self._current_depth_unit()
         spacing_unit = self._depth_spacing_unit if self._depth_spacing_unit is not None else depth_unit
-        converted = _convert_depth_spacing(self.depth_spacing_var.get(), spacing_unit, depth_unit)
-        return (converted, spacing_unit, depth_unit)
+        exact = _exact_depth_spacing(self.depth_spacing_var.get(), spacing_unit, depth_unit)
+        self._depth_spacing_exact = exact
+        return (float(exact), spacing_unit, depth_unit)
 
     def _apply_depth_spacing_unit_labels(self, unit: str) -> None:
-        """Refresh Uniformization tab captions that previously hardcoded metres."""
+        """Refresh preset buttons and the Custom Spacing caption for one unit.
+
+        Metres and feet keep 0.1, 0.25, 0.5 and 1.0. Inches use 1.2, 3, 6
+        and 12, which are those four feet values. The caption names the unit.
+        """
+        spacing_unit = unit if unit in ('m', 'ft', 'in') else 'm'
+        presets = _depth_spacing_presets(spacing_unit)
         buttons = getattr(self, '_depth_spacing_preset_buttons', None)
         if buttons:
-            for btn, val in buttons:
+            updated = []
+            for pair, val in zip(buttons, presets):
+                btn = pair[0]
                 try:
-                    btn.configure(text=f"{val} {unit}")
+                    btn.configure(text=_spacing_preset_text(val, spacing_unit), value=val)
                 except Exception:
                     pass
+                updated.append((btn, val))
+            self._depth_spacing_preset_buttons = updated
         caption = getattr(self, '_depth_spacing_unit_caption', None)
         if caption is not None:
-            word = 'feet' if unit == 'ft' else 'meters'
             try:
-                caption.configure(
-                    text=f"{word} (affects gap thresholds, filter windows, and resampling)"
-                )
+                caption.configure(text=_spacing_unit_caption(spacing_unit))
             except Exception:
                 pass
+        radio = getattr(self, 'spacing_unit_var', None)
+        if radio is not None:
+            self._spacing_unit_setting_default = True
+            try:
+                radio.set(spacing_unit)
+            finally:
+                self._spacing_unit_setting_default = False
 
     def _sync_depth_spacing_default(self) -> None:
         """Default the spacing to this well's own step, unless the window chose one.
@@ -12457,6 +12530,11 @@ Your feedback contributes to software quality and reliability.
         spacing is left as it is.
         """
         try:
+            # The stand-in used by the legacy spacing tests does not carry
+            # this method. A missing one must not abort the spacing default.
+            sync_output_unit = getattr(self, "_sync_depth_output_unit_default", None)
+            if callable(sync_output_unit):
+                sync_output_unit()
             if self._depth_spacing_user_chosen:
                 if self._depth_spacing_unit is None:
                     self._depth_spacing_unit = self._current_depth_unit()
@@ -14229,57 +14307,29 @@ Your feedback contributes to software quality and reliability.
         fig.tight_layout()
     
     def _plot_3d_visualization_popup(self, fig, curve):
-        """Plot 3D visualization (depth vs curve vs another curve)"""
+        """Draw the popup 3D view with the same function as the embedded view.
+
+        Primary is the curve argument. Secondary and Third are the choices
+        in the window. Third sets the colour. Depth is z, labelled with its
+        own unit, and the colour bar names what the colour is.
+        """
         try:
             from mpl_toolkits.mplot3d import Axes3D  # noqa: F401
         except Exception:
             ax = fig.add_subplot(111)
-            ax.text(0.5, 0.5, '3D toolkit unavailable (matplotlib.mplot3d). Use embedded 2D plots.',
-                    ha='center', va='center')
-            ax.axis('off')
+            ax.text(0.5, 0.5, "3D toolkit unavailable (matplotlib.mplot3d). Use embedded 2D plots.",
+                    ha="center", va="center")
+            ax.axis("off")
             fig.tight_layout()
             return
-        
-        ax = fig.add_subplot(111, projection='3d')
-        
-        if self.processed_data is None or len(self.processed_data.columns) < 2:
-            ax.text(0.5, 0.5, 0.5, "Need at least 2 curves for 3D visualization", 
-                   ha='center', va='center', fontsize=12)
-            return
-        
-        # Get first two numeric curves for 3D plot
-        numeric_cols = self.processed_data.select_dtypes(include=[np.number]).columns
-        if len(numeric_cols) < 2:
-            ax.text(0.5, 0.5, 0.5, "Need numeric curves for 3D plot", 
-                   ha='center', va='center', fontsize=12)
-            return
-        
-        curve1, curve2 = numeric_cols[0], numeric_cols[1]
-        if curve in numeric_cols:
-            curve1 = curve
-        
-        depth = self._get_depth_array()
-        data1 = self.processed_data[curve1].values
-        data2 = self.processed_data[curve2].values
-        
-        # Remove NaN values
-        valid_mask = ~(np.isnan(data1) | np.isnan(data2) | np.isnan(depth))
-        if not np.any(valid_mask):
-            ax.text(0.5, 0.5, 0.5, "No valid data for 3D plot", 
-                   ha='center', va='center', fontsize=12)
-            return
-        
-        # Create 3D scatter plot
-        ax.scatter(data1[valid_mask], data2[valid_mask], depth[valid_mask],
-                  c=depth[valid_mask], cmap='viridis', alpha=0.7, s=10)
-        
-        ax.set_xlabel(f"{curve1} ({self.curve_info.get(curve1, {}).get('unit', '')})")
-        ax.set_ylabel(f"{curve2} ({self.curve_info.get(curve2, {}).get('unit', '')})")
-        ax.set_zlabel(LABEL_DEPTH_M)
-        ax.set_title(f'3D Plot: {curve1} vs {curve2} vs Depth', fontsize=14, fontweight='bold')
-        ax.invert_zaxis()  # Industry standard: depth downward
+        secondary = self.viz_curve2_var.get() if hasattr(self, "viz_curve2_var") else ""
+        third = self.viz_curve3_var.get() if hasattr(self, "viz_curve3_var") else ""
+        drawn = self._render_log_3d(fig, curve, secondary, third)
+        if drawn is None:
+            ax = fig.add_subplot(111, projection="3d")
+            ax.text(0.5, 0.5, 0.5, "Need a primary and a secondary curve for the 3D plot",
+                    ha="center", va="center", fontsize=12)
         fig.tight_layout()
-    
     def _plot_quality_metrics_popup(self, fig):
         """Plot quality metrics dashboard"""
         if not hasattr(self, 'processing_results') or not self.processing_results:
@@ -14788,6 +14838,215 @@ Your feedback contributes to software quality and reliability.
             self.root.destroy()
 
 
+def _comparison_legend_key(label):
+    """Map a comparison-plot legend label to the stored artist key.
+
+    The three entries are Original, Processed and Significant Changes.
+    Anything else is not toggled. Significant Changes is the text of
+    LABEL_SIGNIFICANT_CHANGES; the literal is repeated here so a test can
+    compile this function on its own.
+    """
+    if label == "Original":
+        return "original"
+    if label == "Processed":
+        return "processed"
+    if label == "Significant Changes":
+        return "changes"
+    return None
+
+
+def _legend_artist_hit(artist, event):
+    """True when the click display point lies in this legend artist's extent."""
+    canvas = getattr(event, "canvas", None)
+    renderer = None
+    if canvas is not None and hasattr(canvas, "get_renderer"):
+        try:
+            renderer = canvas.get_renderer()
+        except Exception:
+            renderer = None
+    try:
+        if renderer is not None:
+            extent = artist.get_window_extent(renderer)
+        else:
+            extent = artist.get_window_extent()
+    except Exception:
+        return False
+    return bool(extent.contains(event.x, event.y))
+
+
+def _toggle_comparison_legend_entry(figure, event):
+    """Toggle only the comparison-legend entry the click hits.
+
+    A click that misses every entry's text and handle changes nothing.
+    Returns True when an entry's visibility changed.
+    """
+    objects = getattr(figure, "_comparison_plot_objects", None)
+    legend = getattr(figure, "_comparison_legend", None)
+    if not objects or legend is None:
+        return False
+    try:
+        inside_legend = bool(legend.contains(event)[0])
+    except Exception:
+        inside_legend = False
+    if not inside_legend:
+        return False
+    handles = getattr(legend, "legend_handles", ())
+    texts = legend.get_texts()
+    for handle, text in zip(handles, texts):
+        key = _comparison_legend_key(text.get_text())
+        if key is None or key not in objects:
+            continue
+        if not (_legend_artist_hit(handle, event) or _legend_artist_hit(text, event)):
+            continue
+        artist = objects[key]
+        visible = not artist.get_visible()
+        artist.set_visible(visible)
+        if hasattr(handle, "set_alpha"):
+            handle.set_alpha(1.0 if visible else 0.3)
+        figure.canvas.draw_idle()
+        return True
+    return False
+
+
+def _connect_comparison_legend_toggle(figure):
+    """Connect one legend-toggle handler, replacing any previous one.
+
+    The comparison figure is drawn twice, and each drawing used to add
+    another handler. Two handlers toggle the same line twice, so a click
+    appears to do nothing. The connection id is stored on the figure.
+    """
+    previous = getattr(figure, "_comparison_legend_cid", None)
+    if previous is not None:
+        figure.canvas.mpl_disconnect(previous)
+    figure._comparison_legend_cid = figure.canvas.mpl_connect(
+        "button_press_event",
+        lambda event: _toggle_comparison_legend_entry(figure, event),
+    )
+    return figure._comparison_legend_cid
+
+
+def draw_log_3d(
+    fig,
+    x,
+    y,
+    depth,
+    x_name,
+    x_unit,
+    y_name,
+    y_unit,
+    depth_unit,
+    color=None,
+    color_name=None,
+    color_unit=None,
+):
+    """Draw the 3D log view used by both the embedded plot and the popup.
+
+    x is the Primary curve and y is the Secondary curve. z is depth,
+    increasing downward, labelled with the depth unit. Colour is the Third
+    curve when ``color`` is given, otherwise depth. A colour bar is always
+    drawn and labelled "{curve} ({unit})" or "Depth ({unit})".
+
+    Returns the 3D axes.
+    """
+    from mpl_toolkits.mplot3d import Axes3D  # noqa: F401
+
+    x_values = np.asarray(x, dtype=float)
+    y_values = np.asarray(y, dtype=float)
+    depth_values = np.asarray(depth, dtype=float)
+    if color is None:
+        color_values = depth_values
+        color_label = f"Depth ({depth_unit})"
+    else:
+        color_values = np.asarray(color, dtype=float)
+        color_label = f"{color_name} ({color_unit})"
+    axes = fig.add_subplot(111, projection="3d")
+    count = min(len(x_values), len(y_values), len(depth_values), len(color_values))
+    x_values = x_values[:count]
+    y_values = y_values[:count]
+    depth_values = depth_values[:count]
+    color_values = color_values[:count]
+    valid = (
+        np.isfinite(x_values)
+        & np.isfinite(y_values)
+        & np.isfinite(depth_values)
+        & np.isfinite(color_values)
+    )
+    axes.set_xlabel(f"{x_name} ({x_unit})")
+    axes.set_ylabel(f"{y_name} ({y_unit})")
+    axes.set_zlabel(f"Depth ({depth_unit})")
+    if not np.any(valid):
+        axes.set_title("No valid data for 3D plot")
+        return axes
+    scatter = axes.scatter(
+        x_values[valid],
+        y_values[valid],
+        depth_values[valid],
+        c=color_values[valid],
+        cmap="viridis",
+        s=12,
+        alpha=0.8,
+    )
+    colorbar = fig.colorbar(scatter, ax=axes, pad=0.1, shrink=0.8)
+    colorbar.set_label(color_label)
+    # Depth increases downward. invert_zaxis is what makes the top of the
+    # axes the smaller depth.
+    axes.invert_zaxis()
+    axes.set_title(f"3D Plot: {x_name} vs {y_name} vs Depth")
+    return axes
+
+
+def _depth_spacing_presets(spacing_unit):
+    """Preset spacing numbers for metres, feet or inches.
+
+    Inches are an entry unit only. 1.2, 3, 6 and 12 inches are exactly
+    0.1, 0.25, 0.5 and 1.0 feet.
+    """
+    if spacing_unit == "in":
+        return (1.2, 3.0, 6.0, 12.0)
+    return (0.1, 0.25, 0.5, 1.0)
+
+
+def _spacing_preset_text(value, spacing_unit):
+    """Button caption for one preset. Inches drop a trailing .0."""
+    from decimal import Decimal
+
+    if spacing_unit == "in":
+        rendered = format(Decimal(str(value)), "f")
+        if "." in rendered:
+            rendered = rendered.rstrip("0").rstrip(".")
+        return f"{rendered} in"
+    return f"{value} {spacing_unit}"
+
+
+def _spacing_unit_caption(spacing_unit):
+    """Custom Spacing caption. The word is the spacing unit the number is in."""
+    words = {"m": "meters", "ft": "feet", "in": "inches"}
+    word = words.get(spacing_unit, "meters")
+    return f"{word} (affects gap thresholds, filter windows, and resampling)"
+
+
+def _exact_depth_spacing(value, from_kind, to_kind):
+    """Depth spacing as a Decimal, converted exactly between m, ft and in.
+
+    1 in = 0.0254 m = 1/12 ft, and 1 ft = 0.3048 m. A missing kind, an
+    unknown kind, or two kinds that already match returns the value unchanged.
+    """
+    from decimal import Decimal
+
+    decimal_value = Decimal(str(value))
+    if from_kind is None or to_kind is None or from_kind == to_kind:
+        return decimal_value
+    to_metres = {
+        "m": Decimal("1"),
+        "ft": Decimal("0.3048"),
+        "in": Decimal("0.0254"),
+    }
+    if from_kind not in to_metres or to_kind not in to_metres:
+        return decimal_value
+    metres = decimal_value * to_metres[from_kind]
+    return metres / to_metres[to_kind]
+
+
 def _depth_length_kind(unit):
     """Classify a depth-unit string as feet, metres, or neither.
 
@@ -14814,29 +15073,22 @@ def _depth_length_kind(unit):
 
 
 def _convert_depth_spacing(value, from_kind, to_kind):
-    """Convert a depth spacing between feet and metres.
+    """Convert a depth spacing between metres, feet and inches.
 
-    0.5 ft must become 0.1524 m exactly, so the factor is Decimal('0.3048')
-    applied to Decimal(str(value)), not a binary float multiply. A missing
-    kind, or two kinds that already match, is returned unchanged.
+    0.5 ft must become 0.1524 m exactly, and 6 in must become 0.5 ft and
+    0.1524 m exactly. The factors live in ``_exact_depth_spacing``:
+    1 ft = 0.3048 m and 1 in = 0.0254 m. A missing kind, an unknown kind,
+    or two kinds that already match, is returned unchanged.
 
     Args:
         value: The spacing number.
-        from_kind: 'ft', 'm', or None.
-        to_kind: 'ft', 'm', or None.
+        from_kind: 'ft', 'm', 'in', or None.
+        to_kind: 'ft', 'm', 'in', or None.
 
     Returns:
         float: The spacing in ``to_kind``.
     """
-    from decimal import Decimal
-
-    if from_kind is None or to_kind is None or from_kind == to_kind:
-        return float(value)
-    decimal_value = Decimal(str(value))
-    feet_to_metres = Decimal('0.3048')
-    if from_kind == 'ft' and to_kind == 'm':
-        return float(decimal_value * feet_to_metres)
-    return float(decimal_value / feet_to_metres)
+    return float(_exact_depth_spacing(value, from_kind, to_kind))
 
 
 def _parse_las_header_line(line):

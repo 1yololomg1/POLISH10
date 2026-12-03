@@ -61,6 +61,7 @@ _COMPANIONS = (
     "_parse_las_header_line",
     "_read_source_las_header",
     "_depth_length_kind",
+    "_exact_depth_spacing",
     "_convert_depth_spacing",
 )
 
