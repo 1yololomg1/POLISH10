@@ -1,10 +1,10 @@
-"""Findings queue: a side panel, never a dialog. D79, D81, D86, UXC2.
+"""Findings queue: a side panel, never a dialog. D79, D81, D86, D100, UXC2.
 
 Every item is shown the same way, in the same place: what POLISH observed,
-what it means, what you may do, what happens next. Only the actions the
-engine permits and can carry out for that finding are offered. A question
-with six options or fewer shows them as radio buttons. More than six keeps
-the dropdown.
+what it means, what you may do, what happens next. The words are the glossary
+sentences (D100). The code is the tooltip. Only the actions the engine permits
+and can carry out for that finding are offered. A question with six options
+or fewer shows them as radio buttons. More than six keeps the dropdown.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from polish.model.findings import FindingRecord
 from polish.model.mapping import roles_stated_by_family
 from polish.model.states import BlockType, IssueDisposition, UserAction, permitted_actions
 from polish.tables.loader import load_shipped_tables
+from polish.model.words import words
 from polish_ui import wording
 from polish_ui.evidence_text import render_evidence
 
@@ -100,6 +101,10 @@ class QueuePanel(QtWidgets.QWidget):
         self.record_button.clicked.connect(self._request)
         self.message = QtWidgets.QLabel("")
         self.message.setWordWrap(True)
+        self.pending = QtWidgets.QLabel("")
+        self.pending.setWordWrap(True)
+        self.pending.hide()
+        self.rerun_button = QtWidgets.QPushButton("Re-run (Ctrl+R)")
 
         self.form = QtWidgets.QWidget()
         form = QtWidgets.QFormLayout(self.form)
@@ -120,6 +125,12 @@ class QueuePanel(QtWidgets.QWidget):
         layout.addWidget(self.detail, 3)
         layout.addWidget(self.form)
         layout.addWidget(self.message)
+        pending_row = QtWidgets.QWidget()
+        pending_layout = QtWidgets.QHBoxLayout(pending_row)
+        pending_layout.setContentsMargins(0, 0, 0, 0)
+        pending_layout.addWidget(self.pending, 1)
+        pending_layout.addWidget(self.rerun_button)
+        layout.addWidget(pending_row)
         self._show_current(None, None)
 
     def set_items(
@@ -148,16 +159,127 @@ class QueuePanel(QtWidgets.QWidget):
             names = {wording.STAGE_NAMES[item.stage] for item in members}
             stage_name = names.pop() if len(names) == 1 else wording.STAGE_NAMES[members[0].stage]
             heading = wording.block_sentence(block, stage_name)
-            group = QtWidgets.QTreeWidgetItem([f"{block.value} — {heading} ({len(members)})"])
+            group = QtWidgets.QTreeWidgetItem([f"{heading} ({len(members)})"])
+            group.setToolTip(0, block.value)
             self.tree.addTopLevelItem(group)
             for finding in members:
                 decision = current.get(finding.id)
                 state = IssueDisposition.UNDISPOSITIONED if decision is None else decision.disposition.issue_disposition
-                child = QtWidgets.QTreeWidgetItem([f"[{state.value}] Stage {finding.stage}: {finding.message}"])
-                child.setData(0, _FINDING_ROLE, (finding, state))
+                child = self._finding_item(finding, state)
                 group.addChild(child)
             group.setExpanded(True)
         self._show_current(None, None)
+
+    def _finding_item(self, finding: FindingRecord, state: IssueDisposition) -> QtWidgets.QTreeWidgetItem:
+        """One finding row: disposition words in the text, the code on the tooltip. D100."""
+
+        child = QtWidgets.QTreeWidgetItem([f"[{words(state)}] Stage {finding.stage}: {finding.message}"])
+        child.setToolTip(0, state.value)
+        child.setData(0, _FINDING_ROLE, (finding, state))
+        return child
+
+    def set_pending_count(self, count: int) -> None:
+        """Show how many decisions were saved since this run. Hidden at zero. D100."""
+
+        if count <= 0:
+            self.pending.hide()
+            self.pending.setText("")
+            return
+        noun = "decision" if count == 1 else "decisions"
+        self.pending.setText(
+            f"{count} {noun} recorded and saved since this run. "
+            "Choices and mappings change the results only when you re-run."
+        )
+        self.pending.show()
+
+    def relabel(self, session: Session) -> None:
+        """Replace disposition labels from ``session`` without rebuilding the list. D100.
+
+        Order, messages, and which rows exist stay as they are. The detail
+        pane is left for the caller to refresh after it moves the selection.
+        """
+
+        current = current_decisions(session.decisions, session.held_ids)
+        for index in range(self.tree.topLevelItemCount()):
+            group = self.tree.topLevelItem(index)
+            for row in range(group.childCount()):
+                child = group.child(row)
+                finding, _state = child.data(0, _FINDING_ROLE)
+                decision = current.get(finding.id)
+                state = IssueDisposition.UNDISPOSITIONED if decision is None else decision.disposition.issue_disposition
+                child.setText(0, f"[{words(state)}] Stage {finding.stage}: {finding.message}")
+                child.setToolTip(0, state.value)
+                child.setData(0, _FINDING_ROLE, (finding, state))
+
+    def next_open_id(self, after_id: str) -> str | None:
+        """The next undispositioned finding after ``after_id``, in display order. D100."""
+
+        passed = False
+        for index in range(self.tree.topLevelItemCount()):
+            group = self.tree.topLevelItem(index)
+            for row in range(group.childCount()):
+                finding, state = group.child(row).data(0, _FINDING_ROLE)
+                if not passed:
+                    if finding.id == after_id:
+                        passed = True
+                    continue
+                if state is IssueDisposition.UNDISPOSITIONED:
+                    return finding.id
+        return None
+
+    def selected_finding(self) -> FindingRecord | None:
+        """The finding on the selected row, or None when a heading or nothing is selected."""
+
+        current = self._current()
+        if current is None:
+            return None
+        return current[0]
+
+    def move_finding(self, delta: int) -> bool:
+        """Select the next or previous finding, skipping group headings. D100.
+
+        With nothing selected, a positive ``delta`` selects the first finding.
+        Returns False when there is no finding to select.
+        """
+
+        items = self._finding_items()
+        if not items:
+            return False
+        current = self.tree.currentItem()
+        if current not in items:
+            if delta > 0:
+                self.tree.setCurrentItem(items[0])
+                return True
+            return False
+        index = items.index(current) + delta
+        if index < 0 or index >= len(items):
+            return True
+        self.tree.setCurrentItem(items[index])
+        return True
+
+    def _finding_items(self) -> list[QtWidgets.QTreeWidgetItem]:
+        items: list[QtWidgets.QTreeWidgetItem] = []
+        for index in range(self.tree.topLevelItemCount()):
+            group = self.tree.topLevelItem(index)
+            for row in range(group.childCount()):
+                items.append(group.child(row))
+        return items
+
+    def select_action(self, action: UserAction) -> bool:
+        """Show ``action`` in the form. False when it is not offered. D100."""
+
+        index = self.action_box.findData(action)
+        if index < 0:
+            return False
+        self.form.show()
+        self.action_box.setCurrentIndex(index)
+        return True
+
+    def close_form(self) -> None:
+        """Clear the form and hide it. Nothing is recorded. D100."""
+
+        self._reset_choices()
+        self.form.hide()
 
     def findings_shown(self) -> list[FindingRecord]:
         """The findings in the list, in display order."""
@@ -222,31 +344,41 @@ class QueuePanel(QtWidgets.QWidget):
         offered, notes = usable_actions(finding)
         if self._session is None:
             offered, notes = (), ("No session is open for this file, so no decision can be recorded.",)
-        may_do: list[str] = [action.value for action in offered] + list(notes)
+        may_do: list[str] = [words(action) for action in offered] + list(notes)
         if not permitted_actions(finding.block_type):
             may_do = [wording.VIEW_ONLY]
         evidence = render_evidence(finding.evidence.fields, self._mnemonics)
         evidence_html = "".join(f"<br>{html.escape(line)}" for line in evidence.split("\n") if line)
-        results = "; ".join(f"{action.value} → {wording.ACTION_RESULT[action].value}" for action in offered)
+        results = "; ".join(
+            f"{words(action)} → {words(wording.ACTION_RESULT[action])}" for action in offered
+        )
         meaning = wording.block_sentence(finding.block_type, wording.STAGE_NAMES[finding.stage])
         self.detail.setHtml(
             "<p><b>WHAT POLISH OBSERVED</b><br>"
             f"{html.escape(finding.message)}{evidence_html}</p>"
             "<p><b>WHAT IT MEANS</b><br>"
-            f"{finding.block_type.value}: {html.escape(meaning)}</p>"
+            f"{html.escape(meaning)}</p>"
             "<p><b>WHAT YOU MAY DO</b><br>"
             f"{'<br>'.join(html.escape(line) for line in may_do)}</p>"
             "<p><b>WHAT HAPPENS NEXT</b><br>"
-            f"Current disposition: {state.value}.<br>"
+            f"Current disposition: {html.escape(words(state))}.<br>"
             f"{html.escape(wording.EXPORT_EFFECT[finding.block_type])}."
             f"{'<br>' + html.escape(results) if results else ''}</p>"
         )
+        codes = [finding.block_type.value, state.value]
+        codes.extend(action.value for action in offered)
+        self.detail.setToolTip(" ".join(codes))
         self.form.setVisible(bool(offered))
         if not offered:
             return
         self.action_box.blockSignals(True)
         for action in offered:
-            self.action_box.addItem(action.value, action)
+            self.action_box.addItem(words(action), action)
+            self.action_box.setItemData(
+                self.action_box.count() - 1,
+                action.value,
+                QtCore.Qt.ItemDataRole.ToolTipRole,
+            )
         self.action_box.blockSignals(False)
         self._show_options(listed_options(finding))
         self._show_roles()
@@ -323,7 +455,9 @@ class QueuePanel(QtWidgets.QWidget):
     def _show_fields(self) -> None:
         action = self.action_box.currentData()
         if action is None:
+            self.action_box.setToolTip("")
             return
+        self.action_box.setToolTip(action.value)
         mapping = action is UserAction.MAP_EXPLICITLY
         self._set_row_visible(self.options, action is UserAction.CHOOSE_OPTION)
         self._set_row_visible(self.family_box, mapping)

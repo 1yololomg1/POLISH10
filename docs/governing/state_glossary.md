@@ -8,7 +8,7 @@ Unit conversion is a recorded re-expression (OD-05). It never produces a `CHANGE
 
 CITED, OBSERVED and USER_DEFINED evidence are eligible for processing. PROPOSED and NO_MATCH are not (D34). Eligibility can still fail for family, unit, or role.
 
-Where the UXC2 and UXC9 language tables are silent, the wording cell says so. No display sentence is invented here.
+Wording not given by UXC2 or UXC9 was proposed 18 Nov 2026 and approved 3 Dec 2026 (D100). The window shows these words and keeps the code on hover.
 
 ## Where "refused" is recorded
 
@@ -21,19 +21,37 @@ Appendix A.2. It is not a sample status.
 | D86 "scientific precondition failure — method declined" | `method_outcome = NOT_RUN_PRECONDITION`, finding `block_type = SCIENTIFIC_PRECONDITION_FAILURE` |
 | Brief §8 "refuse" as a keyboard verb (user action) | `REJECT_PROPOSAL` → disposition `RESOLVED`, with the rejection recorded as the choice |
 
+## depth_direction
+
+Direction of a depth grid. D3, D88. Not a sample or stage status.
+
+| Value | Meaning | Rows | Preferred user-facing wording |
+|---|---|---|---|
+| `ASCENDING` | Depth increases down the file. | D3, D88 | Depth increases down the file |
+| `DESCENDING` | Depth decreases down the file (bottom-up log). | D3, D88 | Depth decreases down the file (bottom-up log) |
+
+## depth_regularity
+
+Whether the grid is regular. D67. Not a sample or stage status. The value is the caller's classification. Comparing it to the samples would need a tolerance, and no tolerance is approved, so this module does not recompute it. A grid may carry None instead of either value. None means the regularity has not been classified yet. It is not a third enum value.
+
+| Value | Meaning | Rows | Preferred user-facing wording |
+|---|---|---|---|
+| `REGULAR` | The caller classified the grid as regular. | D67 | Evenly spaced |
+| `IRREGULAR` | The caller classified the grid as irregular. | D67 | Unevenly spaced |
+
 ## curve_role
 
 Applies to a curve. Rows: D32, D40, F2.
 
 | Value | Meaning | Rows | Preferred user-facing wording |
 |---|---|---|---|
-| `INDEX` | The depth index of the file. | D32 | Not specified in the UXC2 or UXC9 language tables. |
-| `MEASURED_LOG` | A measured log curve. | D32 | Not specified in the UXC2 or UXC9 language tables. |
-| `DRILLING` | A drilling measurement carried in the file. | D32 | Not specified in the UXC2 or UXC9 language tables. |
-| `ANCILLARY` | Coordinates, facies labels, or QC flags: loaded and displayed, excluded from processing. | D40 | Not specified in the UXC2 or UXC9 language tables. |
-| `SYNTHETIC_SOURCE` | Vendor-computed (`*_SYNT`): never treated as a measurement, never a derivation input. | D40 | Not specified in the UXC2 or UXC9 language tables. |
-| `GEOMETRIC_REFERENCE` | Computed geometric reference that must track the index. The TVD role. Name decided by the owner 9 Oct 2026 (OD-17). | D32, F2, OD-17 | Not specified in the UXC2 or UXC9 language tables. |
-| `UNKNOWN` | The role is not established. | D32 | Not specified in the UXC2 or UXC9 language tables. |
+| `INDEX` | The depth index of the file. | D32 | Depth index |
+| `MEASURED_LOG` | A measured log curve. | D32 | Measured log |
+| `DRILLING` | A drilling measurement carried in the file. | D32 | Drilling measurement |
+| `ANCILLARY` | Coordinates, facies labels, or QC flags: loaded and displayed, excluded from processing. | D40 | Supporting data: shown, not processed |
+| `SYNTHETIC_SOURCE` | Vendor-computed (`*_SYNT`): never treated as a measurement, never a derivation input. | D40 | Vendor-computed: never treated as measured |
+| `GEOMETRIC_REFERENCE` | Computed geometric reference that must track the index. The TVD role. Name decided by the owner 9 Oct 2026 (OD-17). | D32, F2, OD-17 | Geometric reference (TVD) |
+| `UNKNOWN` | The role is not established. | D32 | Role not established |
 
 ## evidence_tier
 
@@ -41,11 +59,11 @@ Applies to curve identification. Rows: D33. Appendix A adds `NO_MATCH` to D33's 
 
 | Value | Meaning | Rows | Preferred user-facing wording |
 |---|---|---|---|
-| `CITED` | The identification is cited from a published or shipped mnemonic source. | D33 | Not specified in the UXC2 or UXC9 language tables. |
-| `OBSERVED` | The identification was observed from the file, not only cited. | D33 | Not specified in the UXC2 or UXC9 language tables. |
+| `CITED` | The identification is cited from a published or shipped mnemonic source. | D33 | Identified from a published source |
+| `OBSERVED` | The identification was observed from the file, not only cited. | D33 | Identified from the file |
 | `USER_DEFINED` | The user mapped this curve. Eligible for processing, and always labelled as user-mapped. | D33, D34 | User-mapped — not identified by POLISH |
-| `PROPOSED` | POLISH proposed the identification and it is not yet a user mapping. Not eligible for processing. | D33, D34 | Not specified in the UXC2 or UXC9 language tables. |
-| `NO_MATCH` | No identification matched. Not eligible for processing. | D33, Appendix A | Not specified in the UXC2 or UXC9 language tables. |
+| `PROPOSED` | POLISH proposed the identification and it is not yet a user mapping. Not eligible for processing. | D33, D34 | Suggested by POLISH, not confirmed |
+| `NO_MATCH` | No identification matched. Not eligible for processing. | D33, Appendix A | Not identified |
 
 ## processing_eligibility
 
@@ -53,11 +71,11 @@ Applies to a curve. Rows: D34, D11, F15.
 
 | Value | Meaning | Rows | Preferred user-facing wording |
 |---|---|---|---|
-| `ELIGIBLE` | The curve may enter automatic processing. | D34 | Not specified in the UXC2 or UXC9 language tables. |
-| `NOT_ELIGIBLE_NO_FAMILY` | No family is established, so automatic range validation does not run. | D34, D11, F15 | Not specified in the UXC2 or UXC9 language tables. |
-| `NOT_ELIGIBLE_LOW_TIER` | The evidence tier is PROPOSED or NO_MATCH, so it does not unlock range validation or gap filling. | D34 | Not specified in the UXC2 or UXC9 language tables. |
-| `NOT_ELIGIBLE_UNIT_UNRESOLVED` | The unit is not resolved, so a range check would be a comparison without a unit. | D34, D11, F15, C1 | Not specified in the UXC2 or UXC9 language tables. |
-| `NOT_ELIGIBLE_ROLE` | The role excludes the curve from processing (ancillary, synthetic source, or unknown). | D34, D40, C3 | Not specified in the UXC2 or UXC9 language tables. |
+| `ELIGIBLE` | The curve may enter automatic processing. | D34 | Can be processed |
+| `NOT_ELIGIBLE_NO_FAMILY` | No family is established, so automatic range validation does not run. | D34, D11, F15 | Not processed: no curve family |
+| `NOT_ELIGIBLE_LOW_TIER` | The evidence tier is PROPOSED or NO_MATCH, so it does not unlock range validation or gap filling. | D34 | Not processed: identification not confirmed |
+| `NOT_ELIGIBLE_UNIT_UNRESOLVED` | The unit is not resolved, so a range check would be a comparison without a unit. | D34, D11, F15, C1 | Not processed: unit not resolved |
+| `NOT_ELIGIBLE_ROLE` | The role excludes the curve from processing (ancillary, synthetic source, or unknown). | D34, D40, C3 | Not processed: role excludes it |
 
 ## unit_interpretation
 
@@ -65,11 +83,11 @@ Applies to a curve. Rows: C1, D87.
 
 | Value | Meaning | Rows | Preferred user-facing wording |
 |---|---|---|---|
-| `RECOGNISED` | The declared unit is a known unit for this curve. | C1, D87 | Not specified in the UXC2 or UXC9 language tables. |
-| `ABSENT` | The file declares no unit. | C1, D87 | Not specified in the UXC2 or UXC9 language tables. |
-| `EMPTY` | A unit field is present and empty. | C1, D87 | Not specified in the UXC2 or UXC9 language tables. |
-| `UNRECOGNISED` | A unit text is present and is not a known unit. | C1, D87 | Not specified in the UXC2 or UXC9 language tables. |
-| `INCOMPATIBLE_WITH_FAMILY` | The unit is recognised and its dimension is not one of the family's accepted dimensions. | C1, D87, D90 | Not specified in the UXC2 or UXC9 language tables. |
+| `RECOGNISED` | The declared unit is a known unit for this curve. | C1, D87 | Unit recognised |
+| `ABSENT` | The file declares no unit. | C1, D87 | No unit in the file |
+| `EMPTY` | A unit field is present and empty. | C1, D87 | Unit field blank |
+| `UNRECOGNISED` | A unit text is present and is not a known unit. | C1, D87 | Unit not recognised |
+| `INCOMPATIBLE_WITH_FAMILY` | The unit is recognised and its dimension is not one of the family's accepted dimensions. | C1, D87, D90 | Unit does not fit this curve family |
 
 ## validation_outcome
 
@@ -90,12 +108,12 @@ Applies to a sample. Rows: D44. There is no `REFUSED` value.
 
 | Value | Meaning | Rows | Preferred user-facing wording |
 |---|---|---|---|
-| `MEASURED` | The sample is the measured value. | D44 | Not specified in the UXC2 or UXC9 language tables. |
-| `INVALID` | The value is outside a confirmed hard limit. An impossible value is `EXCLUDED` at once. A suspicious sample's include-or-exclude decision is separate. | D44, D11, D92 | Not specified in the UXC2 or UXC9 language tables. |
-| `ABSENT` | No value is present at this sample, including samples in a gap POLISH declined to fill. | D44, Appendix A.2 | Not specified in the UXC2 or UXC9 language tables. |
-| `CREATED` | POLISH created this value, and a provenance record exists for it. | D44 | Not specified in the UXC2 or UXC9 language tables. |
-| `CHANGED` | POLISH changed the stored value. Unit conversion is not this status (OD-05). | D44, OD-05 | Not specified in the UXC2 or UXC9 language tables. |
-| `RESAMPLED` | The sample belongs to a resampled child dataset. | D44 | Not specified in the UXC2 or UXC9 language tables. |
+| `MEASURED` | The sample is the measured value. | D44 | Measured value |
+| `INVALID` | The value is outside a confirmed hard limit. An impossible value is `EXCLUDED` at once. A suspicious sample's include-or-exclude decision is separate. | D44, D11, D92 | Outside a hard limit |
+| `ABSENT` | No value is present at this sample, including samples in a gap POLISH declined to fill. | D44, Appendix A.2 | No value |
+| `CREATED` | POLISH created this value, and a provenance record exists for it. | D44 | Created by POLISH |
+| `CHANGED` | POLISH changed the stored value. Unit conversion is not this status (OD-05). | D44, OD-05 | Changed by POLISH |
+| `RESAMPLED` | The sample belongs to a resampled child dataset. | D44 | Resampled |
 
 ## output_inclusion
 
@@ -103,9 +121,9 @@ Applies to an invalid sample, and to a measured sample outside a plausibility li
 
 | Value | Meaning | Rows | Preferred user-facing wording |
 |---|---|---|---|
-| `PENDING_DECISION` | A suspicious sample has no recorded include-or-exclude decision yet. | D44, D92 | Not specified in the UXC2 or UXC9 language tables. |
-| `EXCLUDED` | The sample is left out of the processed file and not used by later stages. Impossible samples are excluded automatically. It stays visible and marked. The original file is unchanged. | D17, D44, D92, D11 | Not specified in the UXC2 or UXC9 language tables. |
-| `KEPT` | A recorded decision keeps the sample in the processed file; a kept suspicious sample is used by later stages and stays flagged. | D44, D92 | Not specified in the UXC2 or UXC9 language tables. |
+| `PENDING_DECISION` | A suspicious sample has no recorded include-or-exclude decision yet. | D44, D92 | Keep or exclude: not decided |
+| `EXCLUDED` | The sample is left out of the processed file and not used by later stages. Impossible samples are excluded automatically. It stays visible and marked. The original file is unchanged. | D17, D44, D92, D11 | Left out of the processed file |
+| `KEPT` | A recorded decision keeps the sample in the processed file; a kept suspicious sample is used by later stages and stays flagged. | D44, D92 | Kept in the processed file |
 
 ## gap_class
 
@@ -113,10 +131,10 @@ Applies to a gap. Rows: D49, F6. The record also carries evidence and a confiden
 
 | Value | Meaning | Rows | Preferred user-facing wording |
 |---|---|---|---|
-| `OUTSIDE_INTERVAL` | The gap lies outside the measured interval. | D49, F6 | Not specified in the UXC2 or UXC9 language tables. |
-| `TOOL_ABSENCE_EVIDENCED` | An interior gap is shared across curves from the same tool. That is evidence consistent with tool absence, not proof. | D49, F6 | Not specified in the UXC2 or UXC9 language tables. |
-| `DROPOUT` | An interior gap is shorter than the tool's vertical resolution. | D49, F6 | Not specified in the UXC2 or UXC9 language tables. |
-| `AMBIGUOUS` | The gap is none of the classes above. Only this class needs a threshold, and the evidence and confidence are part of the record. | D49, F6 | Not specified in the UXC2 or UXC9 language tables. |
+| `OUTSIDE_INTERVAL` | The gap lies outside the measured interval. | D49, F6 | Outside the logged interval |
+| `TOOL_ABSENCE_EVIDENCED` | An interior gap is shared across curves from the same tool. That is evidence consistent with tool absence, not proof. | D49, F6 | Likely tool not run here (shared gap) |
+| `DROPOUT` | An interior gap is shorter than the tool's vertical resolution. | D49, F6 | Short dropout |
+| `AMBIGUOUS` | The gap is none of the classes above. Only this class needs a threshold, and the evidence and confidence are part of the record. | D49, F6 | Unexplained gap |
 
 ## gap_fill_outcome
 
@@ -124,10 +142,10 @@ Applies to a gap. Rows: D50, D52, D56.
 
 | Value | Meaning | Rows | Preferred user-facing wording |
 |---|---|---|---|
-| `NOT_REQUESTED` | Filling was not requested. | D50 | Not specified in the UXC2 or UXC9 language tables. |
-| `FILLED` | The gap was filled. | D50 | Not specified in the UXC2 or UXC9 language tables. |
-| `REFUSED` | POLISH declined to fill. A non-empty reason is required. Samples stay `ABSENT`. | D52, D56, Appendix A.2 | Not specified in the UXC2 or UXC9 language tables. |
-| `NOT_FILLABLE` | The class is structurally not fillable. Tool absence is never fillable, and that is not an overridable flag. | D50 | Not specified in the UXC2 or UXC9 language tables. |
+| `NOT_REQUESTED` | Filling was not requested. | D50 | Not filled: not requested |
+| `FILLED` | The gap was filled. | D50 | Filled by POLISH |
+| `REFUSED` | POLISH declined to fill. A non-empty reason is required. Samples stay `ABSENT`. | D52, D56, Appendix A.2 | Not filled: POLISH declined (reason shown) |
+| `NOT_FILLABLE` | The class is structurally not fillable. Tool absence is never fillable, and that is not an overridable flag. | D50 | Cannot be filled |
 
 ## method_outcome
 
@@ -135,9 +153,9 @@ Applies to one method attempt in Stages 5–8. Rows: D86, UXC7.
 
 | Value | Meaning | Rows | Preferred user-facing wording |
 |---|---|---|---|
-| `RUN` | The method ran. | D86 | Not specified in the UXC2 or UXC9 language tables. |
+| `RUN` | The method ran. | D86 | Run |
 | `NOT_RUN_PRECONDITION` | The method did not run because a scientific precondition failed. | D86, UXC7 | This method was not run |
-| `NOT_RUN_NOT_REQUESTED` | The method did not run because it was not requested. | D86 | Not specified in the UXC2 or UXC9 language tables. |
+| `NOT_RUN_NOT_REQUESTED` | The method did not run because it was not requested. | D86 | Not requested |
 
 "This method was not run" is the UXC2 wording for a scientific precondition failure. It is the display sentence for `NOT_RUN_PRECONDITION`, not for `NOT_RUN_NOT_REQUESTED`.
 
@@ -162,11 +180,11 @@ Applies to a finding. Rows: D79, D86.
 
 | Value | Meaning | Rows | Preferred user-facing wording |
 |---|---|---|---|
-| `UNDISPOSITIONED` | Non-terminal. The finding has no disposition yet. Silence is not a completed state. | D79 | Not specified in the UXC2 or UXC9 language tables. |
-| `RESOLVED` | Terminal. The user chose an option, rejected a proposal, or mapped explicitly. | D79, Appendix A.3 | Not specified in the UXC2 or UXC9 language tables. |
-| `ACCEPTED` | Terminal. The user acknowledged an informational finding, or acknowledged a rule-dependent warning and left processing ineligible. | D79, Appendix A.3 | Not specified in the UXC2 or UXC9 language tables. |
-| `DEFERRED` | Terminal. Does not block export. A non-empty reason is required, and the deferral is listed in the export. | D79, Appendix A.3 | Not specified in the UXC2 or UXC9 language tables. |
-| `DECLINED_BY_POLISH` | Terminal. POLISH declined. Replaces D79's bare "Refused". Set automatically on a scientific precondition failure. | D79, D86 | Not specified in the UXC2 or UXC9 language tables. |
+| `UNDISPOSITIONED` | Non-terminal. The finding has no disposition yet. Silence is not a completed state. | D79 | Open |
+| `RESOLVED` | Terminal. The user chose an option, rejected a proposal, or mapped explicitly. | D79, Appendix A.3 | Resolved |
+| `ACCEPTED` | Terminal. The user acknowledged an informational finding, or acknowledged a rule-dependent warning and left processing ineligible. | D79, Appendix A.3 | Acknowledged |
+| `DEFERRED` | Terminal. Does not block export. A non-empty reason is required, and the deferral is listed in the export. | D79, Appendix A.3 | Deferred |
+| `DECLINED_BY_POLISH` | Terminal. POLISH declined. Replaces D79's bare "Refused". Set automatically on a scientific precondition failure. | D79, D86 | Not done by POLISH |
 
 ## dependency_state
 
@@ -174,8 +192,8 @@ Applies to a result or a decision. Rows: D80. STALE carries a cause.
 
 | Value | Meaning | Rows | Preferred user-facing wording |
 |---|---|---|---|
-| `CURRENT` | The result or decision still matches its inputs. | D80 | Not specified in the UXC2 or UXC9 language tables. |
-| `STALE` | An upstream change has marked this result or decision non-current. The cause is recorded. Export is blocked when this dependency affects export. | D80 | Not specified in the UXC2 or UXC9 language tables. |
+| `CURRENT` | The result or decision still matches its inputs. | D80 | Up to date |
+| `STALE` | An upstream change has marked this result or decision non-current. The cause is recorded. Export is blocked when this dependency affects export. | D80 | Out of date: an earlier input changed |
 
 Which nodes affect exported claims is not decided in this schema.
 
@@ -185,11 +203,11 @@ Applies to a stage. Rows: D80, D86.
 
 | Value | Meaning | Rows | Preferred user-facing wording |
 |---|---|---|---|
-| `NOT_RUN` | The stage has not been run. | D80, D86 | Not specified in the UXC2 or UXC9 language tables. |
-| `RUNNING` | The stage is running. | D80, D86 | Not specified in the UXC2 or UXC9 language tables. |
-| `COMPLETE` | The stage has completed. | D80, D86 | Not specified in the UXC2 or UXC9 language tables. |
-| `STALE` | An upstream change has marked the stage non-current. | D80, D86 | Not specified in the UXC2 or UXC9 language tables. |
-| `BLOCKED` | The stage is blocked. | D80, D86 | Not specified in the UXC2 or UXC9 language tables. |
+| `NOT_RUN` | The stage has not been run. | D80, D86 | Not run yet |
+| `RUNNING` | The stage is running. | D80, D86 | Running |
+| `COMPLETE` | The stage has completed. | D80, D86 | Done |
+| `STALE` | An upstream change has marked the stage non-current. | D80, D86 | Out of date: an earlier input changed |
+| `BLOCKED` | The stage is blocked. | D80, D86 | Blocked |
 | `REFUSED_STRUCTURAL` | The stage stopped on a structural data failure. | D80, D86 | This file cannot proceed past Depth Axis |
 
 ## user_action
@@ -198,11 +216,11 @@ Actions a person may take. Rows: D79, D86, UXC2. Which of these a block type per
 
 | Value | Meaning | Rows | Preferred user-facing wording |
 |---|---|---|---|
-| `ACKNOWLEDGE` | Accept an informational finding, or accept a rule-dependent warning while processing stays ineligible. | D86, Appendix A.3 | Not specified in the UXC2 or UXC9 language tables. |
-| `DEFER` | Defer the finding with a reason. Terminal, and listed in the export. | D79, Appendix A.3 | Not specified in the UXC2 or UXC9 language tables. |
-| `CHOOSE_OPTION` | Choose among interpretations. A rationale is recorded. Yields `RESOLVED`. | D86, Appendix A.3 | Not specified in the UXC2 or UXC9 language tables. |
-| `REJECT_PROPOSAL` | Reject POLISH's proposal. The rejection is the recorded choice. Yields `RESOLVED`. | Appendix A.2, D79 | Not specified in the UXC2 or UXC9 language tables. |
-| `MAP_EXPLICITLY` | Map the curve explicitly: choose the family it behaves as (required) and, optionally, your own name for it. Yields `RESOLVED`. | D86, D91, Appendix A.3 | Map explicitly to continue this analysis |
+| `ACKNOWLEDGE` | Accept an informational finding, or accept a rule-dependent warning while processing stays ineligible. | D86, Appendix A.3 | Acknowledge |
+| `DEFER` | Defer the finding with a reason. Terminal, and listed in the export. | D79, Appendix A.3 | Defer (reason required) |
+| `CHOOSE_OPTION` | Choose among interpretations. A rationale is recorded. Yields `RESOLVED`. | D86, Appendix A.3 | Choose (reason required) |
+| `REJECT_PROPOSAL` | Reject POLISH's proposal. The rejection is the recorded choice. Yields `RESOLVED`. | Appendix A.2, D79 | Reject POLISH's proposal (reason required) |
+| `MAP_EXPLICITLY` | Map the curve explicitly: choose the family it behaves as (required) and, optionally, your own name for it. Yields `RESOLVED`. | D86, D91, Appendix A.3 | Map explicitly (reason required) |
 
 ## Block type, actions, disposition, export
 

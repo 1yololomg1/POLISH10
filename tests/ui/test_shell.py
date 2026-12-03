@@ -90,21 +90,28 @@ def _rail(window: MainWindow) -> list[str]:
     return [window.rail.item(row).text() for row in range(window.rail.count())]
 
 
+def _rail_status(text: str) -> str:
+    return text.split("\n", 1)[0].split(": ", 1)[1]
+
+
 def test_opening_a_file_shows_the_depth_and_curve_results_and_writes_nothing(window, tmp_path: Path):
     path = _write(tmp_path, _las())
     before = sorted(item.name for item in tmp_path.iterdir())
     window.open_path(path)
     rail = _rail(window)
-    assert [text.split(": ")[1] for text in rail[:5]] == ["COMPLETE"] * 5
-    assert all(text.endswith("NOT_RUN (not built)") for text in rail[5:])
-    assert "Regularity REGULAR" in window.depth_summary.text()
+    assert [_rail_status(text) for text in rail[:5]] == ["Done"] * 5
+    assert all(_rail_status(text) == "Not built yet" for text in rail[5:])
+    assert "Evenly spaced" in window.depth_summary.text()
+    assert "Depth increases down the file" in window.depth_summary.text()
     assert "Depth unit M" in window.depth_summary.text()
     assert window.table.rowCount() == 3
     assert window.table.item(1, 4).text() == "GAMMA_RAY_TOTAL"
     assert window.table.item(1, 10).text() == "Validated against rule set v1"
     assert "No value has been altered" in window.headline.text()
-    assert "Stage 0:" in window.headline.text()
-    assert "Stage 4:" in window.headline.text()
+    assert "Stage 0:" not in window.headline.text()
+    assert "Stage 4:" not in window.headline.text()
+    assert "curve" in rail[0] and "curve" in rail[4]
+    assert "No findings from Stage" not in window.statusBar().currentMessage()
     assert sorted(item.name for item in tmp_path.iterdir()) == before
 
 
@@ -117,8 +124,8 @@ def test_a_structural_refusal_is_a_result_in_the_rail_with_no_disposition_contro
     )
     window.open_path(_write(tmp_path, body))
     rail = _rail(window)
-    assert rail[1] == "1  Depth Axis: This file cannot proceed past Depth Axis"
-    assert rail[2] == "2  Identification: NOT_RUN"
+    assert rail[1].split("\n", 1)[0] == "1  Depth Axis: This file cannot proceed past Depth Axis"
+    assert rail[2].split("\n", 1)[0] == "2  Identification: Not run yet"
     assert window.headline.text().startswith("This file cannot proceed past Depth Axis.")
     assert window.queue.select_finding(_finding(window, "depth_bottom_up").id)
     assert window.queue.offered_actions() == []
@@ -150,8 +157,9 @@ def test_an_acknowledgement_is_saved_beside_the_well_and_shown_after_the_rerun(w
     window.queue.record_button.click()
     assert session_path(path).is_file()
     assert not (tmp_path / "app").exists()
+    window.rerun()
     assert window.queue.select_finding(finding.id)
-    assert window.queue.tree.currentItem().text(0).startswith("[ACCEPTED]")
+    assert window.queue.tree.currentItem().text(0).startswith("[Acknowledged]")
 
 
 def test_a_deferral_without_a_reason_is_refused_inline_and_nothing_is_saved(window, tmp_path: Path):
@@ -175,6 +183,7 @@ def test_mapping_a_curve_goes_through_the_engine_and_is_labelled_user_mapped(win
     window.queue.record_button.click()
     assert window.queue.message.text() == ""
     assert session_path(path).is_file()
+    window.rerun()
     assert window.table.item(1, 2).text() == "APPLE"
     assert window.table.item(1, 4).text() == "GAMMA_RAY_TOTAL"
     assert "User-mapped — not identified by POLISH" in window.table.item(1, 6).text()
@@ -186,9 +195,9 @@ def test_tracks_follow_the_ticked_curves_and_hover_reads_an_actual_sample(window
     assert window.selected_columns() == [1, 2]
     assert [column for _plot, column in window._plots] == [1, 2]
     between = window.readout_text(1, 100.3)
-    assert between.startswith("Sample 1 · depth 100.5 M · GR 51 GAPI · MEASURED")
+    assert between.startswith("Sample 1 · depth 100.5 M · GR 51 GAPI · Measured value")
     absent = window.readout_text(1, 101.02)
-    assert "Sample 2" in absent and "GR no value" in absent and "ABSENT" in absent
+    assert "Sample 2" in absent and "GR no value" in absent and "No value" in absent
     window.table.item(2, 0).setCheckState(QtCore.Qt.CheckState.Unchecked)
     assert [column for _plot, column in window._plots] == [1]
 
@@ -223,6 +232,12 @@ def test_presentation_actions_call_no_engine_function(window, app, tmp_path: Pat
     window.tracks.scene().mouseMoveEvent(move)
     app.processEvents()
     assert window.readout.text().startswith("Sample ")
+    from PySide6.QtTest import QTest
+
+    window.queue.tree.setFocus()
+    QTest.keyClick(window.queue.tree, QtCore.Qt.Key.Key_Z)
+    QTest.keyClick(window.queue.tree, QtCore.Qt.Key.Key_Plus)
+    QTest.keyClick(window.queue.tree, QtCore.Qt.Key.Key_Minus)
     box = plot.getViewBox()
     before = box.viewRange()
     box.scaleBy((2.0, 2.0))
@@ -275,11 +290,12 @@ def test_a_missing_null_can_be_chosen_from_the_queue(window, tmp_path: Path):
     assert window.queue.option_box.isHidden()
     assert [button.text() for button in window.queue._option_group.buttons()] == ["-999.25", "NONE"]
     _record_option(window, "null_undeclared", "-999.25", "the file uses -999.25")
+    window.rerun()
     values = window._result.run.ingest.dataset.curves[1].values
     assert math.isnan(float(values[0]))
     assert float(values[1]) == 40.0
     assert window.queue.select_finding(_finding(window, "null_undeclared").id)
-    assert window.queue.tree.currentItem().text(0).startswith("[RESOLVED]")
+    assert window.queue.tree.currentItem().text(0).startswith("[Resolved]")
     assert session_path(path).is_file()
 
 
@@ -290,9 +306,10 @@ def test_a_blank_depth_unit_can_be_chosen_from_the_queue(window, tmp_path: Path)
     assert window.queue.option_labels() == ["FT", "M"]
     assert window.queue.option_box.isHidden()
     _record_option(window, "depth_unit_unrecognised", "FT", "the depth is in feet")
+    window.rerun()
     assert "Depth unit FT" in window.depth_summary.text()
     assert window.queue.select_finding(_finding(window, "depth_unit_unrecognised").id)
-    assert window.queue.tree.currentItem().text(0).startswith("[RESOLVED]")
+    assert window.queue.tree.currentItem().text(0).startswith("[Resolved]")
 
 
 def test_a_blank_curve_unit_can_be_chosen_from_the_queue(window, tmp_path: Path):
@@ -308,6 +325,7 @@ def test_a_blank_curve_unit_can_be_chosen_from_the_queue(window, tmp_path: Path)
     assert window.queue.option_labels() == ["GAPI", "CPS"]
     assert window.queue.option_box.isHidden()
     _record_option(window, "unit_unresolved", "GAPI", "the curve is in GAPI")
+    window.rerun()
     assert window.table.item(1, 9).text() == "GAPI"
     assert window.table.item(1, 10).text() == "Validated against rule set v1"
 
@@ -387,7 +405,7 @@ def test_value_axis_numbers_stay_separate(window, app, tmp_path: Path):
             for right in chosen[index + 1 :]:
                 assert not left.intersects(right)
     assert matched
-    assert "Stage 0:" in window.headline.text()
+    assert any("curve" in text for text in _rail(window)[:5])
 
 
 def test_opening_a_second_file_carries_nothing_over(window, tmp_path: Path):
@@ -556,8 +574,8 @@ def test_a_load_shows_running_and_the_queue_form_takes_no_input(app, tmp_path: P
     window.open_path(other)
     assert gate.entered.wait(30)
     rail = _rail(window)
-    assert [text.split(": ", 1)[1] for text in rail[:5]] == ["RUNNING"] * 5
-    assert all(text.endswith("NOT_RUN (not built)") for text in rail[5:])
+    assert [_rail_status(text) for text in rail[:5]] == ["Not run yet"] * 5
+    assert all(_rail_status(text) == "Not built yet" for text in rail[5:])
     assert window.table.rowCount() == 0
     assert window.queue.findings_shown() == []
     assert other.name in window.headline.text()
@@ -582,9 +600,12 @@ def test_two_decisions_recorded_back_to_back_both_remain_after_the_reload(
     _wait_until(app, lambda: _idle(window) and "No value has been altered" in window.headline.text())
     finding = _finding(window, "vers_parsed_as_2")
     window._record(finding, UserAction.ACKNOWLEDGE, {})
-    assert gate.entered.wait(30)
-    assert window.queue.form.isEnabled() is False
+    assert gate.entered.is_set() is False
     window._record(finding, UserAction.DEFER, {"reason": "review later"})
+    payload = json.loads(session_path(path).read_text(encoding="utf-8"))
+    assert [item["action"] for item in payload["decisions"]] == ["ACKNOWLEDGE", "DEFER"]
+    window.rerun()
+    assert gate.entered.wait(30)
     gate.release.set()
     _wait_until(app, lambda: _idle(window))
     payload = json.loads(session_path(path).read_text(encoding="utf-8"))
@@ -602,7 +623,7 @@ def test_an_empty_ascii_section_is_refused_at_ingest(window, tmp_path: Path):
     )
     window.open_path(_write(tmp_path, body))
     assert "past Ingest" in window.headline.text()
-    assert _rail(window)[0] == "0  Ingest: This file cannot proceed past Ingest"
+    assert _rail(window)[0].split("\n", 1)[0] == "0  Ingest: This file cannot proceed past Ingest"
 
 
 def test_a_decreasing_depth_file_draws_no_tracks(window, tmp_path: Path):
@@ -742,3 +763,283 @@ def test_only_loading_imports_the_engine_entry_points():
                 if name in banned:
                     offenders.append(f"{path.name} imports {name}")
     assert offenders == []
+
+
+def _display_codes() -> tuple[str, ...]:
+    from polish.model.dataset import DepthDirection, DepthRegularity
+    from polish.model.states import (
+        BlockType,
+        CurveRole,
+        DependencyState,
+        EvidenceTier,
+        GapClass,
+        GapFillOutcome,
+        IssueDisposition,
+        MethodOutcome,
+        OutputInclusion,
+        ProcessingEligibility,
+        SampleStatus,
+        StageStatus,
+        UnitInterpretation,
+        UserAction,
+        ValidationOutcome,
+    )
+
+    enums = (
+        CurveRole,
+        EvidenceTier,
+        ProcessingEligibility,
+        UnitInterpretation,
+        ValidationOutcome,
+        SampleStatus,
+        OutputInclusion,
+        GapClass,
+        GapFillOutcome,
+        MethodOutcome,
+        BlockType,
+        IssueDisposition,
+        DependencyState,
+        StageStatus,
+        UserAction,
+        DepthDirection,
+        DepthRegularity,
+    )
+    return tuple(member.value for enum in enums for member in enum)
+
+
+def _contains_code(text: str, codes: tuple[str, ...]) -> str | None:
+    for code in codes:
+        if re.search(rf"\b{re.escape(code)}\b", text):
+            return code
+    return None
+
+
+def _press(widget: QtWidgets.QWidget, token: str) -> None:
+    from PySide6.QtTest import QTest
+
+    no = QtCore.Qt.KeyboardModifier.NoModifier
+    named = {
+        "↓": QtCore.Qt.Key.Key_Down,
+        "↑": QtCore.Qt.Key.Key_Up,
+        "Enter": QtCore.Qt.Key.Key_Return,
+        "Esc": QtCore.Qt.Key.Key_Escape,
+        "F1": QtCore.Qt.Key.Key_F1,
+        "+": QtCore.Qt.Key.Key_Plus,
+        "−": QtCore.Qt.Key.Key_Minus,
+        "?": QtCore.Qt.Key.Key_Question,
+        "[": QtCore.Qt.Key.Key_BracketLeft,
+        "]": QtCore.Qt.Key.Key_BracketRight,
+        "Ctrl+O": QtCore.Qt.Key.Key_O,
+        "Ctrl+R": QtCore.Qt.Key.Key_R,
+    }
+    modifiers = QtCore.Qt.KeyboardModifier.ControlModifier if token.startswith("Ctrl+") else no
+    if token in named:
+        key = named[token]
+    elif len(token) == 1 and token.isalpha():
+        key = getattr(QtCore.Qt.Key, f"Key_{token}")
+    else:
+        key = getattr(QtCore.Qt.Key, f"Key_{token}")
+    QTest.keyClick(widget, key, modifiers)
+
+
+def test_words_are_on_screen_and_codes_are_on_hover(window, tmp_path: Path):
+    from polish_ui.theme import RAIL_WIDTH
+
+    window.open_path(_write(tmp_path, _las()))
+    codes = _display_codes()
+    rail = _rail(window)
+    for text in rail:
+        assert _contains_code(text, codes) is None
+    assert window.rail.minimumWidth() == RAIL_WIDTH
+    assert window.rail.maximumWidth() == RAIL_WIDTH
+    for row in range(5):
+        assert "\n" in rail[row]
+        assert window.rail.item(row).toolTip()
+        assert _contains_code(window.rail.item(row).toolTip(), codes)
+    depth = window.depth_summary.text()
+    assert _contains_code(depth, codes) is None
+    assert "COMPLETE" in window.depth_summary.toolTip()
+    assert "ASCENDING" in window.depth_summary.toolTip()
+    assert "REGULAR" in window.depth_summary.toolTip()
+    for column in (5, 6, 7, 8):
+        item = window.table.item(1, column)
+        assert item is not None and item.text()
+        assert _contains_code(item.text(), codes) is None
+        assert item.toolTip()
+        assert _contains_code(item.toolTip(), codes)
+    window.show_readout(1, 100.3)
+    assert _contains_code(window.readout.text(), codes) is None
+    assert "MEASURED" in window.readout.toolTip()
+    for index in range(window.queue.tree.topLevelItemCount()):
+        group = window.queue.tree.topLevelItem(index)
+        assert _contains_code(group.text(0), codes) is None
+        assert _contains_code(group.toolTip(0), codes)
+        child = group.child(0)
+        prefix = child.text(0).split("]", 1)[0] + "]"
+        assert _contains_code(prefix, codes) is None
+        assert _contains_code(child.toolTip(0), codes)
+    window.queue.select_finding(_finding(window, "vers_parsed_as_2").id)
+    for index in range(window.queue.action_box.count()):
+        assert _contains_code(window.queue.action_box.itemText(index), codes) is None
+        tip = window.queue.action_box.itemData(index, QtCore.Qt.ItemDataRole.ToolTipRole)
+        assert _contains_code(str(tip), codes)
+    plain = window.queue.detail.toPlainText()
+    for heading in ("WHAT IT MEANS", "WHAT YOU MAY DO", "WHAT HAPPENS NEXT"):
+        assert heading in plain
+        section = plain.split(heading, 1)[1]
+        for later in ("WHAT IT MEANS", "WHAT YOU MAY DO", "WHAT HAPPENS NEXT"):
+            if later != heading and later in section:
+                section = section.split(later, 1)[0]
+        assert _contains_code(section, codes) is None
+    assert "INFORMATIONAL" in window.queue.detail.toolTip()
+    assert "UNDISPOSITIONED" in window.queue.detail.toolTip()
+
+
+def test_two_records_do_not_run_the_well_until_ctrl_r(window, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    calls: list[Path] = []
+    real = load_well
+
+    def spy(path: Path, **kwargs: object):
+        calls.append(path)
+        return real(path, **kwargs)
+
+    monkeypatch.setattr("polish_ui.window.load_well", spy)
+    path = _write(tmp_path, _las())
+    window.open_path(path)
+    assert len(calls) == 1
+    calls.clear()
+    first = _finding(window, "vers_parsed_as_2")
+    window.queue.select_finding(first.id)
+    window._record(first, UserAction.ACKNOWLEDGE, {})
+    second = window.queue.selected_finding()
+    assert second is not None and second.id != first.id
+    window._record(second, UserAction.ACKNOWLEDGE, {})
+    assert calls == []
+    assert window.queue.pending.text().startswith("2 decisions")
+    window.queue.select_finding(first.id)
+    assert window.queue.tree.currentItem().text(0).startswith("[Acknowledged]")
+    window.queue.select_finding(second.id)
+    assert window.queue.tree.currentItem().text(0).startswith("[Acknowledged]")
+    window.show()
+    window.activateWindow()
+    window.queue.tree.setFocus()
+    QtWidgets.QApplication.instance().processEvents()
+    _press(window.queue.tree, "Ctrl+R")
+    assert len(calls) == 1
+    payload = json.loads(session_path(path).read_text(encoding="utf-8"))
+    assert [item["action"] for item in payload["decisions"]] == ["ACKNOWLEDGE", "ACKNOWLEDGE"]
+    shown = {item.id: item for item in window.queue.findings_shown()}
+    assert first.id in shown and second.id in shown
+    assert window.queue.pending.isHidden()
+
+
+def test_every_binding_acts_or_explains(window, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from polish_ui.keymap import BINDINGS
+
+    opened: list[str] = []
+    monkeypatch.setattr(
+        QtWidgets.QFileDialog,
+        "getOpenFileName",
+        lambda *_args, **_kwargs: opened.append("open") or ("", ""),
+    )
+    path = _write(tmp_path, _las())
+    window.open_path(path)
+    window.show()
+    window.activateWindow()
+    window.queue.select_finding(_finding(window, "vers_parsed_as_2").id)
+    window.queue.tree.setFocus()
+    QtWidgets.QApplication.instance().processEvents()
+    pressed: set[str] = set()
+
+    def press(token: str) -> None:
+        window.queue.tree.setFocus()
+        _press(window.queue.tree, token)
+        pressed.add(token)
+
+    for token, fragment in (
+        ("B", "not built yet (P21)"),
+        ("O", "not built yet (P27)"),
+        ("G", "not built yet (P21)"),
+        ("Enter", "not built yet (P20)"),
+        ("1", "is not offered"),
+        ("X", "is not offered"),
+        ("M", "is not offered"),
+    ):
+        press(token)
+        assert fragment in window.statusBar().currentMessage()
+    press("D")
+    assert window.queue.action_box.currentData() is UserAction.DEFER
+    assert QtWidgets.QApplication.focusWidget() is window.queue.reason_edit
+    window.queue.reason_edit.setText("later")
+    _press(window.queue.reason_edit, "Esc")
+    assert not session_path(path).exists()
+    assert window.queue.reason_edit.text() == ""
+    press("J")
+    press("K")
+    press("Z")
+    press("+")
+    press("−")
+    press("[")
+    press("]")
+    press("?")
+    assert window._keymap_overlay.isVisible()
+    assert not isinstance(window._keymap_overlay, QtWidgets.QDialog)
+    press("F1")
+    assert window._keymap_overlay.isHidden()
+    press("Ctrl+O")
+    assert opened == ["open"]
+    before = len(json.loads(session_path(path).read_text(encoding="utf-8"))["decisions"]) if session_path(path).exists() else 0
+    window.queue.select_finding(_finding(window, "vers_parsed_as_2").id)
+    press("A")
+    payload = json.loads(session_path(path).read_text(encoding="utf-8"))
+    assert len(payload["decisions"]) == before + 1
+    press("Ctrl+R")
+    covered = [item for item in BINDINGS if any(key in pressed or (key == "Esc" and "Esc" in pressed) for key in item.keys)]
+    assert len(covered) == len(BINDINGS) - 1  # Esc is pressed in the form, not as a list token above
+    assert any(item.acts_in == "action form" and "Esc" in item.keys for item in BINDINGS)
+
+
+def test_a_letter_in_the_reason_box_records_nothing(window, tmp_path: Path):
+    path = _write(tmp_path, _las())
+    window.open_path(path)
+    _choose(window, "vers_parsed_as_2", UserAction.DEFER)
+    window.queue.reason_edit.setFocus()
+    _press(window.queue.reason_edit, "A")
+    assert window.queue.reason_edit.text().lower() == "a"
+    assert not session_path(path).exists()
+
+
+def test_enter_in_the_reason_box_records(window, tmp_path: Path):
+    path = _write(tmp_path, _las())
+    window.open_path(path)
+    _choose(window, "vers_parsed_as_2", UserAction.DEFER)
+    window.show()
+    window.activateWindow()
+    window.queue.reason_edit.setText("review later")
+    window.queue.reason_edit.setFocus()
+    QtWidgets.QApplication.instance().processEvents()
+    _press(window.queue.reason_edit, "Enter")
+    payload = json.loads(session_path(path).read_text(encoding="utf-8"))
+    assert [item["action"] for item in payload["decisions"]] == ["DEFER"]
+
+
+def test_the_help_overlay_lists_every_binding(window, tmp_path: Path):
+    from polish_ui.keymap import BINDINGS
+
+    window.open_path(_write(tmp_path, _las()))
+    window.show()
+    window.activateWindow()
+    window.queue.tree.setFocus()
+    QtWidgets.QApplication.instance().processEvents()
+    _press(window.queue.tree, "?")
+    overlay = window._keymap_overlay
+    assert overlay.isVisible()
+    assert not isinstance(overlay, QtWidgets.QDialog)
+    text = overlay.body.toPlainText()
+    for binding in BINDINGS:
+        assert binding.keys[0] in text
+        assert binding.action in text
+        if binding.prompt is not None:
+            assert f"Not built yet ({binding.prompt})" in text
+    _press(window.queue.tree, "Esc")
+    assert overlay.isHidden()

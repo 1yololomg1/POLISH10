@@ -8,8 +8,8 @@ pasted or drawn onto it.
 Structure
 ---------
 Shot
-    One output name, the well file to open, and the finding check to select.
-    A finding of "-" selects nothing.
+    One output name, the well file to open, the finding check to select,
+    and optional keys to press before the grab. A finding of "-" selects nothing.
 grab
     Open each shot in the shell and write docs/review/progress/<prompt>_<name>.png.
 main
@@ -51,6 +51,7 @@ class Shot:
     name: str
     path: Path
     finding: str
+    keys: tuple[str, ...] = ()
 
 
 def _refuse_offscreen() -> str | None:
@@ -76,8 +77,22 @@ def _parse(argv: list[str]) -> tuple[str, tuple[Shot, ...]]:
         required=True,
         help="Output name, well file, and finding check. Use - to select nothing.",
     )
+    parser.add_argument(
+        "--keys",
+        nargs=2,
+        action="append",
+        metavar=("NAME", "KEYS"),
+        help="Keys to press for NAME after its finding is selected. Space-separated.",
+    )
     args = parser.parse_args(argv)
-    shots = tuple(Shot(name, Path(path), finding) for name, path, finding in args.shot)
+    keys_for = {name: tuple(keys.split()) for name, keys in (args.keys or [])}
+    known = {name for name, _path, _finding in args.shot}
+    unknown = sorted(set(keys_for) - known)
+    if unknown:
+        raise RuntimeError(f"--keys names {', '.join(unknown)}, which has no --shot.")
+    shots = tuple(
+        Shot(name, Path(path), finding, keys_for.get(name, ())) for name, path, finding in args.shot
+    )
     return args.prompt, shots
 
 
@@ -124,6 +139,8 @@ def grab(prompt: str, shots: tuple[Shot, ...], output_dir: Path = _OUTPUT) -> No
                 if not window.queue.select_finding(matches[0].id):
                     raise RuntimeError(f"{shot.name}: {shot.finding} could not be selected.")
                 application.processEvents()
+            if shot.keys:
+                _press_keys(window, application, shot.keys)
             pixmap = window.grab()
             if pixmap.isNull() or pixmap.width() < 1:
                 raise RuntimeError(f"{shot.name}: the window grab is empty.")
@@ -134,6 +151,53 @@ def grab(prompt: str, shots: tuple[Shot, ...], output_dir: Path = _OUTPUT) -> No
             application.processEvents()
         finally:
             shutil.rmtree(folder, ignore_errors=True)
+
+
+def _qt_key(token: str):
+    """Qt key and modifiers for one --keys token."""
+
+    from PySide6 import QtCore
+
+    no = QtCore.Qt.KeyboardModifier.NoModifier
+    named = {
+        "Down": QtCore.Qt.Key.Key_Down,
+        "Up": QtCore.Qt.Key.Key_Up,
+        "Enter": QtCore.Qt.Key.Key_Return,
+        "Return": QtCore.Qt.Key.Key_Return,
+        "Escape": QtCore.Qt.Key.Key_Escape,
+        "Esc": QtCore.Qt.Key.Key_Escape,
+        "F1": QtCore.Qt.Key.Key_F1,
+        "Plus": QtCore.Qt.Key.Key_Plus,
+        "Minus": QtCore.Qt.Key.Key_Minus,
+        "+": QtCore.Qt.Key.Key_Plus,
+        "-": QtCore.Qt.Key.Key_Minus,
+        "−": QtCore.Qt.Key.Key_Minus,
+        "?": QtCore.Qt.Key.Key_Question,
+        "[": QtCore.Qt.Key.Key_BracketLeft,
+        "]": QtCore.Qt.Key.Key_BracketRight,
+    }
+    if token in named:
+        return named[token], no
+    if len(token) == 1 and token.isalpha():
+        return getattr(QtCore.Qt.Key, f"Key_{token.upper()}"), no
+    if len(token) == 1 and token.isdigit():
+        return getattr(QtCore.Qt.Key, f"Key_{token}"), no
+    raise RuntimeError(f"Unknown key {token!r}.")
+
+
+def _press_keys(window: object, application: object, keys: tuple[str, ...]) -> None:
+    """Press keys with focus in the findings list. D100."""
+
+    from PySide6.QtTest import QTest
+
+    window.show()
+    window.activateWindow()
+    window.queue.tree.setFocus()
+    application.processEvents()
+    for token in keys:
+        key, modifiers = _qt_key(token)
+        QTest.keyClick(window.queue.tree, key, modifiers)
+        application.processEvents()
 
 
 def main(argv: list[str] | None = None) -> int:

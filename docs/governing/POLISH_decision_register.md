@@ -1,4 +1,4 @@
-# POLISH — Decision Register (D1–D99)
+# POLISH — Decision Register (D1–D101)
 
 **Compiled 13 September 2026. Revision 2** — external review folded in.
 Companion document to the four-pass review.
@@ -259,7 +259,14 @@ narrow to hold it. A reviewer should weight scepticism accordingly.
 |---|---|---|---|
 | D99 | Stage 1 reads a THIS_ITEM depth-unit choice recorded on `depth_unit_unrecognised`. The options are the canonical feet and metres spellings from `depth_standard_steps.json`. A held session applies nothing, and an option not listed is refused. The choice is used only when the file's own depth unit is absent or not recognised. | AC | NEW — (owner, 18 Nov 2026). |
 
-*(Register ends at D99. See the Count section below for verified tallies. The
+## 19. Added 3 December 2026 (P18b)
+
+| ID | Decision | Source | Status |
+|---|---|---|---|
+| D100 | Every state, role, tier, eligibility, unit, sample, disposition, action and depth code shown in the window is shown as the words in the glossary's wording column; the code stays available on hover. The words live in one place in code (`polish/model/words.py`), and a governance test keeps them equal to the glossary. UXC2 and UXC9 sentences are unchanged. | DESIGN | NEW - proposed 18 Nov, approved by the owner by sending P18b, 3 Dec 2026. |
+| D101 | Toolkit (OD-07): PySide6 with pyqtgraph, from P04's measurements (hover median 0.469–0.676 ms and zoom 29–94 ms, against 2.357–2.663 ms and 581–659 ms for matplotlib QtAgg). The packaging size was not measured cleanly in P04 and is measured in P31. PySide6 is LGPL; its obligations are checked before release. | DESIGN | NEW - chosen by the owner 12 Nov 2026 (requirements.txt); recorded by P18b, 3 Dec 2026. |
+
+*(Register ends at D101. See the Count section below for verified tallies. The
 "44 decisions" figure in the four-pass review was an estimate stated as a count
 and is wrong.)*
 
@@ -271,7 +278,7 @@ Verified by parsing this document, not estimated.
 
 | | Count |
 |---|---|
-| **Total register entries** | **99** (D1–D99, continuous, plus struck D20a) |
+| **Total register entries** | **101** (D1–D101, continuous, plus struck D20a) |
 | Decisions made during the project week | 82 |
 | Added by the internal four-pass review | 2 (D41, D42) |
 | Added by external review | 4 (D85–D88) |
@@ -281,7 +288,7 @@ Verified by parsing this document, not estimated.
 
 | Source | Count |
 |---|---|
-| DESIGN — Claude's proposals, unchallenged | 56 |
+| DESIGN — Claude's proposals, unchallenged | 58 |
 | AC — project owner | 29 |
 | DAD — domain expert | 7 |
 | REVIEW — external review | 4 |
@@ -293,7 +300,7 @@ Verified by parsing this document, not estimated.
 |---|---|
 | — not flagged | 55 |
 | REVISE | 14 |
-| NEW | 17 |
+| NEW | 19 |
 | RESOLVED | 7 |
 | OPEN | 2 |
 | PARTIAL | 3 |
@@ -303,7 +310,7 @@ Verified by parsing this document, not estimated.
 
 Counts parsed from the table rows, not tallied by hand. All three CONFLICT rows
 from revision 1 are now RESOLVED, plus D8. D12 Part Two is RESOLVED (CLOSED 23 Sept).
-D13 and D67 are RESOLVED from the domain-expert follow-up (16 Sept). D89 is NEW. D90 is NEW. D91 is NEW. D92 is NEW. D93 is NEW. D94 is NEW. D95 is NEW. D96 is NEW. D97 is NEW. D98 is NEW. D99 is NEW.
+D13 and D67 are RESOLVED from the domain-expert follow-up (16 Sept). D89 is NEW. D90 is NEW. D91 is NEW. D92 is NEW. D93 is NEW. D94 is NEW. D95 is NEW. D96 is NEW. D97 is NEW. D98 is NEW. D99 is NEW. D100 is NEW. D101 is NEW.
 D20a is struck and excluded from these counts.
 
 ### Findings

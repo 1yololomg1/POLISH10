@@ -21,7 +21,7 @@ This document adds exactly two handles and nothing else:
 - **OD-nn** — an open decision listed in Part 1
 - **Pnn** — a Cursor prompt in Part 5
 
-Everything else keeps the handle its source document gave it: **Stage 0–10**, **D1–D99**, **F1–F19**, **UXC1–UXC10**, **DEP-UX-nn**, **C1–C7**. No "Phase" numbers appear here — milestones are named, not numbered, because the contracts document and the supplement each already have a different "Phase 0" (see OD-08).
+Everything else keeps the handle its source document gave it: **Stage 0–10**, **D1–D101**, **F1–F19**, **UXC1–UXC10**, **DEP-UX-nn**, **C1–C7**. No "Phase" numbers appear here — milestones are named, not numbered, because the contracts document and the supplement each already have a different "Phase 0" (see OD-08).
 
 Slots in prompts look like **⟦OD-nn: …⟧**. A prompt with an unfilled slot is not ready to send.
 
@@ -207,7 +207,7 @@ A second-opinion review of this plan agreed with the sequencing and architecture
 | **OD-04** | Canonical state schema — fields and values | You (+ my sanity pass) | P05 onward | **DECIDED 15 Sept** — Appendix A with your four answers |
 | **OD-05** | Is unit conversion a data alteration? | You | P05, P11 | **DECIDED 15 Sept:** no; units travel with numbers |
 | **OD-06** | Rebuild beside the legacy app, or refactor in place? | You | P05 onward | **DECIDED 15 Sept:** build beside, in `polish/` |
-| **OD-07** | Toolkit: Tkinter or PySide6 (and which plot layer)? | You | P17 onward | PySide6; run P04 before choosing the plot layer |
+| **OD-07** | Toolkit: Tkinter or PySide6 (and which plot layer)? | You | P17 onward | **DECIDED 12 Nov 2026:** PySide6 with pyqtgraph (D101). Packaging size still to be measured (P31). |
 | **OD-08** | Numbering: "ten stages" is eleven; two "Phase" schemes | You | P02 | **No preference stated — recommendation used** |
 | **OD-09** | Legacy Cursor rule files and the always-on Aikido rule | You | P02 | **DECIDED 15 Sept:** archive the legacy rules; **keep Aikido** |
 | **OD-10** | D12 — header/data depth tolerance | Dad | P09 | **CLOSED.** The matching rule was answered; the rounding test is recorded under D12. |
@@ -317,6 +317,8 @@ Why not refactor in place: the monolith's size is itself a source of agent error
 **What's not known.** Whether matplotlib's Qt backend (reuses existing plotting code, known PyInstaller behaviour) or pyqtgraph (built for large interactive data, MIT licence) handles hover and redraw acceptably at 171 curves and 8 tracks on the 12 MB file. I'd be guessing. **P04 measures it.** Packaging size: Qt adds a lot; the "50–80 MB" figure from August was an estimate, not a measurement — P04 measures that too.
 
 **Recommendation.** PySide6. Choose the plot layer from P04's numbers. P17 keeps decimation and hit-testing headless, so the toolkit choice doesn't leak into correctness logic.
+
+**Decided 12 Nov 2026 (D101).** PySide6 with pyqtgraph, from P04's measurements (hover median 0.469–0.676 ms and zoom 29–94 ms, against 2.357–2.663 ms and 581–659 ms for matplotlib QtAgg). The packaging size was not measured cleanly in P04 and is measured in P31. PySide6 is LGPL; its obligations are checked before release.
 
 ### OD-08 — Numbering
 
@@ -523,7 +525,7 @@ but was invented is the worst possible defect.
 
 ## Governing documents (in docs/governing/)
 - POLISH_pipeline_contracts.md — invariants C1–C7
-- POLISH_decision_register.md — decisions D1–D99, findings F1–F19
+- POLISH_decision_register.md — decisions D1–D101, findings F1–F19
 - POLISH_design_brief.md — interface intent
 - POLISH_UIUX_cohesion_supplement.md — UXC items (adopted: UXC1–UXC10, all ten)
 - POLISH_build_plan.md — open decisions OD-nn, prompts Pnn
@@ -2542,12 +2544,12 @@ Report in the standard format.
 
 ### P18 — Interface shell
 
-**Needs:** P17, OD-07, Appendix B keymap approved.
+**Needs:** P17, OD-07 decided (12 Nov 2026), Appendix B keymap approved (3 Dec 2026).
 
 ````text
 POLISH rebuild — P18: Interface shell.
 
-Toolkit: ⟦OD-07, e.g. "PySide6 with <plot layer from P04>"⟧. Add it to requirements.txt
+Toolkit: PySide6 with pyqtgraph (OD-07, D101). Add it to requirements.txt
 with its licence noted in the report. Create polish_ui/. It imports polish/; polish/
 never imports it (the P06 layering test must keep passing).
 
@@ -2573,7 +2575,7 @@ Implements: brief §7.1, §7.3, §7.5, §9; D71, D81, D83, D14; UXC5; supplement
    feature tree, not a wizard. Stages 5–8 show as available-but-off.
 
 4. Keyboard: all shortcuts from one config module, per Appendix B:
-   ⟦PASTE APPROVED KEYMAP⟧. A help overlay lists them.
+   Appendix B, approved 3 Dec 2026 (P18b). A help overlay lists them.
 
 5. Friction (D83): presentation actions (zoom, pan, selection, overlay visibility,
    panel visibility) are instant, with no confirmation. They call no engine function
@@ -3168,28 +3170,35 @@ Implements: D14, D1 (PyInstaller constraints), supplement Part F scenarios 1–6
 
 ---
 
-# APPENDIX B — Proposed keyboard map (for P18)
+# APPENDIX B — Keyboard map (approved 3 Dec 2026, built in P18b)
 
-**DESIGN tier — a starting point, not a decision.** Letter keys act only while focus is in the queue. No key triggers export.
+Single keys (letters, digits, + − [ ] ?) act only while focus is in the findings list. After a load, and after Esc, the list takes focus. Enter and Esc act in the action form. Ctrl+O, Ctrl+R and F1 act anywhere in the window.
 
-| Key | Action |
-|---|---|
-| J / ↓ | Next queue item |
-| K / ↑ | Previous queue item |
-| Enter | Open the item's record |
-| A | Acknowledge (informational, rule-dependent) |
-| 1–9 | Choose option n (ambiguity) |
-| X | Reject POLISH's proposal (ambiguity) |
-| M | Map explicitly (rule-dependent) — inline field |
-| D | Defer — inline reason field |
-| B | Open batch review for this item's group |
-| Esc | Close an inline field without recording anything |
-| O | Toggle overlay (original-only ↔ original-plus-overlay) |
-| Z | Full-well view |
-| G | Go to the current item's depth |
-| + / − | Zoom |
-| [ / ] | Previous / next stage in the rail |
-| ? | Show this keymap |
+1–9, X and D select their action and put the cursor in the reason box. M puts it in the family box. Enter in the form records; Esc closes it without recording. A records at once. It needs no reason, and recording again supersedes it, so it is reversible (D83). [ and ] select a stage, and that stage's first finding is selected. Ctrl+O opens a file, Ctrl+R re-runs, and F1 shows the keymap as well as ?.
+
+A key whose action is not offered, or not built yet, says why in the status bar. A letter typed in a text field types the letter and triggers nothing. Z, + and − are presentation only (UXC5).
+
+| Key | Acts in | Action | Built in |
+|---|---|---|---|
+| J / ↓ | findings list | Next finding (skips group headings; with nothing selected, the first) | P18b |
+| K / ↑ | findings list | Previous finding | P18b |
+| Enter | findings list | Open the item's record | P20 |
+| A | findings list | Acknowledge: recorded at once | P18b |
+| 1–9 | findings list | Choose option n: selects it, cursor to the reason box | P18b |
+| X | findings list | Reject POLISH's proposal: cursor to the reason box | P18b |
+| M | findings list | Map explicitly: cursor to the family box | P18b |
+| D | findings list | Defer: cursor to the reason box | P18b |
+| B | findings list | Batch review for this item's group | P21 |
+| O | findings list | Overlay on or off | P27 |
+| G | findings list | Go to the item's depth | P21 |
+| Z | findings list | Full-well view | P18b |
+| + / − | findings list | Zoom the depth axis in or out by 2, about the centre of the view | P18b |
+| [ / ] | findings list | Previous / next stage in the rail | P18b |
+| ? / F1 | findings list (?) / anywhere (F1) | Show this keymap | P18b |
+| Enter | action form | Record | P18b |
+| Esc | action form | Close without recording; clear its fields | P18b |
+| Ctrl+O | anywhere | Open a LAS file | P18b |
+| Ctrl+R | anywhere | Re-run with the recorded decisions | P18b |
 
 ---
 

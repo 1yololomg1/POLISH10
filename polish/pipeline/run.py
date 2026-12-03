@@ -35,6 +35,7 @@ from polish.decisions.apply import depth_unit_choices, explicit_mappings, null_c
 from polish.decisions.session import SessionLoad, load_session
 from polish.model.findings import DecisionRecord, FindingRecord
 from polish.model.states import StageStatus, UnitInterpretation, ValidationOutcome
+from polish.model.words import validation_wording, words
 from polish.stages.s00_ingest import IngestResult, ingest
 from polish.stages.s01_depth import DepthAxisResult, classify
 from polish.stages.s02_identify import IdentificationResult, identify
@@ -154,7 +155,7 @@ class _Reporter:
 
 
 def stage_line(stage: int, result: object) -> str:
-    """The one line of facts for a finished stage. D98.
+    """The one line of facts for a finished stage. D98, D100.
 
     The progress hook and the window use this sentence. It is computed from
     the result ``run_well`` returns and is not stored on the run.
@@ -209,10 +210,14 @@ def _stage0_line(result: object) -> str:
 def _stage1_line(result: object) -> str:
     if not isinstance(result, DepthAxisResult):
         raise TypeError("Stage 1 result must be a DepthAxisResult.")
-    direction = "not set" if result.direction is None else result.direction.value
-    regularity = "not set" if result.regularity is None else result.regularity.value
-    step = "not set" if result.declared_step is None else result.declared_step.text
-    return f"Stage 1: {direction}, {regularity}, step {step}"
+    direction = "Direction not set." if result.direction is None else f"{words(result.direction)}."
+    regularity = "Regularity not set." if result.regularity is None else f"{words(result.regularity)}."
+    if result.declared_step is None:
+        step = "Step not set."
+    else:
+        unit = f" {result.declared_step.unit}" if result.declared_step.unit else ""
+        step = f"Step {result.declared_step.text}{unit}."
+    return f"Stage 1: {direction} {regularity} {step}"
 
 
 def _stage2_line(result: object) -> str:
@@ -236,10 +241,21 @@ def _stage4_line(result: object) -> str:
         raise TypeError("Stage 4 result must be a ValidityResult.")
     parts: list[str] = []
     for outcome in ValidationOutcome:
-        count = sum(1 for curve in result.curves if curve.outcome is outcome)
-        if count:
-            parts.append(f"{count} {outcome.value}")
-    shown = ", ".join(parts) if parts else "no curves"
+        counts: dict[str, int] = {}
+        order: list[str] = []
+        for curve in result.curves:
+            if curve.outcome is not outcome:
+                continue
+            label = validation_wording(outcome, curve.rule_set_version)
+            if label not in counts:
+                order.append(label)
+                counts[label] = 0
+            counts[label] += 1
+        for label in order:
+            count = counts[label]
+            noun = "curve" if count == 1 else "curves"
+            parts.append(f"{label}: {count} {noun}")
+    shown = "; ".join(parts) if parts else "no curves"
     return f"Stage 4: {shown}"
 
 

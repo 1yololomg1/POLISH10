@@ -1,9 +1,10 @@
 """Run the engine for the interface, and record one decision. D98, D47, D48, D79.
 
 The interface keeps no decision state of its own. A decision goes through
-polish.decisions, is saved beside the well (D47), and the well is run again.
-Only this-well decisions (THIS_ITEM) are recorded here. "All wells" needs the
-scope preview of UXC4, which is not built.
+polish.decisions and is saved beside the well (D47). The well is run again
+when the user asks (Re-run), not after every decision. Only this-well
+decisions (THIS_ITEM) are recorded here. "All wells" needs the scope preview
+of UXC4, which is not built.
 """
 
 from __future__ import annotations
