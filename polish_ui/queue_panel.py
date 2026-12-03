@@ -473,7 +473,13 @@ class QueuePanel(QtWidgets.QWidget):
                 self._set_row_visible(self.role_box, False)
             return
         roles = roles_stated_by_family(self._shipped, family)
-        self.role_box.addItems([role.value for role in roles])
+        for role in roles:
+            self.role_box.addItem(words(role), role)
+            self.role_box.setItemData(
+                self.role_box.count() - 1,
+                role.value,
+                QtCore.Qt.ItemDataRole.ToolTipRole,
+            )
         if self.action_box.currentData() is UserAction.MAP_EXPLICITLY:
             self._set_row_visible(self.role_box, self.role_box.count() > 1)
 
@@ -495,5 +501,5 @@ class QueuePanel(QtWidgets.QWidget):
             label = self.label_edit.text().strip()
             fields["user_label"] = label if label else None
             if self.role_box.count() > 1:
-                fields["role"] = self.role_box.currentText()
+                fields["role"] = self.role_box.currentData().value
         self.decision_requested.emit(selected[0], action, fields)

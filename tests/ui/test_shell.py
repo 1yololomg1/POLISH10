@@ -37,6 +37,7 @@ from polish_ui import wording
 from polish_ui.loading import load_well
 from polish_ui.queue_panel import CHOOSE_FAMILY
 from polish_ui.window import LoadWorker, MainWindow
+from tests.ui.conftest import dispose
 
 
 def _las(
@@ -62,15 +63,26 @@ def _write(directory: Path, body: str, name: str = "well.las") -> Path:
 
 
 @pytest.fixture(scope="module")
-def app():
-    return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+def app(qapp):
+    """The session QApplication. P18c."""
+
+    return qapp
 
 
 @pytest.fixture
 def window(app, tmp_path: Path):
     shell = MainWindow(app_data=tmp_path / "app", local_tables_directory=tmp_path / "tables", synchronous=True)
     yield shell
-    shell.close()
+    dispose(shell)
+
+
+@pytest.fixture
+def async_window(app, tmp_path: Path):
+    """An asynchronous window. Teardown deletes it even when the test fails. P18c."""
+
+    shell = MainWindow(app_data=tmp_path / "app", local_tables_directory=tmp_path / "tables", synchronous=False)
+    yield shell
+    dispose(shell)
 
 
 def _finding(window: MainWindow, check: str):
@@ -554,12 +566,10 @@ class _LoadGate:
         monkeypatch.setattr("polish_ui.window.load_well", gated)
 
 
-def _async_window(tmp_path: Path) -> MainWindow:
-    return MainWindow(app_data=tmp_path / "app", local_tables_directory=tmp_path / "tables", synchronous=False)
-
-
-def test_a_load_shows_running_and_the_queue_form_takes_no_input(app, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    window = _async_window(tmp_path)
+def test_a_load_shows_running_and_the_queue_form_takes_no_input(
+    app, async_window: MainWindow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    window = async_window
     gate = _LoadGate()
     gate.block_after = 1
     gate.install(monkeypatch)
@@ -585,13 +595,12 @@ def test_a_load_shows_running_and_the_queue_form_takes_no_input(app, tmp_path: P
     gate.release.set()
     _wait_until(app, lambda: _idle(window) and window.table.rowCount() == 2)
     assert window.queue.form.isEnabled() is True
-    window.close()
 
 
 def test_two_decisions_recorded_back_to_back_both_remain_after_the_reload(
-    app, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    app, async_window: MainWindow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    window = _async_window(tmp_path)
+    window = async_window
     gate = _LoadGate()
     gate.block_after = 1
     gate.install(monkeypatch)
@@ -611,7 +620,6 @@ def test_two_decisions_recorded_back_to_back_both_remain_after_the_reload(
     payload = json.loads(session_path(path).read_text(encoding="utf-8"))
     assert [item["action"] for item in payload["decisions"]] == ["ACKNOWLEDGE", "DEFER"]
     assert window.queue.form.isEnabled() is True
-    window.close()
 
 
 def test_an_empty_ascii_section_is_refused_at_ingest(window, tmp_path: Path):
@@ -732,8 +740,8 @@ def test_filling_a_reserved_region_does_not_move_the_tracks(window, app, tmp_pat
         assert window.tracks.geometry() == before
 
 
-def test_finished_load_workers_are_released(app, tmp_path: Path):
-    window = _async_window(tmp_path)
+def test_finished_load_workers_are_released(app, async_window: MainWindow, tmp_path: Path):
+    window = async_window
     path = _write(tmp_path, _las())
     for _ in range(3):
         window.open_path(path)
@@ -741,7 +749,44 @@ def test_finished_load_workers_are_released(app, tmp_path: Path):
     for _ in range(5):
         app.processEvents()
     assert len(window.findChildren(LoadWorker)) <= 1
-    window.close()
+
+
+def test_mapping_depth_records_the_role_code(window, tmp_path: Path):
+    """A DEPTH mapping stores the role code, while the dropdown shows the words. D100."""
+
+    body = _las(curves="DEPT.M : DEPTH\nAPPLE.GAPI : FRUIT\nDT.US/FT : SONIC\n")
+    path = _write(tmp_path, body)
+    window.open_path(path)
+    _choose(window, "mnemonic_unrecognised", UserAction.MAP_EXPLICITLY)
+    window.queue.family_box.setCurrentText("DEPTH")
+    index = window.queue.role_box.findText("Geometric reference (TVD)")
+    assert index >= 0
+    window.queue.role_box.setCurrentIndex(index)
+    window.queue.reason_edit.setText("treat the curve as TVD")
+    window.queue.record_button.click()
+    assert window.queue.message.text() == ""
+    payload = json.loads(session_path(path).read_text(encoding="utf-8"))
+    assert payload["decisions"][-1]["role"] == "GEOMETRIC_REFERENCE"
+    assert payload["decisions"][-1]["family_id"] == "DEPTH"
+
+
+def test_dispose_leaves_no_main_window(qapp, tmp_path: Path):
+    """dispose deletes the window while the application is still running. P18c."""
+
+    shell = MainWindow(app_data=tmp_path / "app", local_tables_directory=tmp_path / "tables", synchronous=True)
+    dispose(shell)
+    assert not any(isinstance(widget, MainWindow) for widget in QtWidgets.QApplication.topLevelWidgets())
+
+
+def test_a_closed_window_is_still_a_top_level_widget(qapp, tmp_path: Path):
+    """close() alone leaves the window. That is the condition the autouse check fails on. P18c."""
+
+    shell = MainWindow(app_data=tmp_path / "app", local_tables_directory=tmp_path / "tables", synchronous=True)
+    try:
+        shell.close()
+        assert shell in QtWidgets.QApplication.topLevelWidgets()
+    finally:
+        dispose(shell)
 
 
 def test_only_loading_imports_the_engine_entry_points():
@@ -893,6 +938,14 @@ def test_words_are_on_screen_and_codes_are_on_hover(window, tmp_path: Path):
         assert _contains_code(section, codes) is None
     assert "INFORMATIONAL" in window.queue.detail.toolTip()
     assert "UNDISPOSITIONED" in window.queue.detail.toolTip()
+    window.open_path(_write(tmp_path, _las(curves="DEPT.M : DEPTH\nAPPLE.GAPI : FRUIT\nDT.US/FT : SONIC\n"), "mapped.las"))
+    _choose(window, "mnemonic_unrecognised", UserAction.MAP_EXPLICITLY)
+    window.queue.family_box.setCurrentText("DEPTH")
+    assert window.queue.role_box.count() > 1
+    for index in range(window.queue.role_box.count()):
+        assert _contains_code(window.queue.role_box.itemText(index), codes) is None
+        tip = window.queue.role_box.itemData(index, QtCore.Qt.ItemDataRole.ToolTipRole)
+        assert _contains_code(str(tip), codes)
 
 
 def test_two_records_do_not_run_the_well_until_ctrl_r(window, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
