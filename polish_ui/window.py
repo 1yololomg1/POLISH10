@@ -14,6 +14,8 @@ provenance states is invented here: a track is a plain line with gaps where
 samples are absent (C7.4), and the hover readout states the sample status in
 words (D100). The code stays on the tooltip. Keys come from polish_ui.keymap.
 Recording saves the decision and does not run the well; Re-run runs it once.
+After a record, the rail, the findings and the impact summary show what is
+out of date (D102, UXC3). Re-run and opening a file clear those marks.
 """
 
 from __future__ import annotations
@@ -31,7 +33,16 @@ from polish.render import annotate, hit_test
 from polish_ui import wording
 from polish_ui.curve_colours import curve_colour
 from polish_ui.keymap import BINDINGS, overlay_text, sequence_for
-from polish_ui.loading import LoadResult, SessionNotWritten, finished_stage_lines, load_well, record_decision
+from polish_ui.loading import (
+    LoadResult,
+    OutOfDate,
+    SessionNotWritten,
+    finished_stage_lines,
+    load_well,
+    out_of_date,
+    record_decision,
+    stamp_load,
+)
 from polish_ui.queue_panel import QueuePanel, usable_actions
 from polish_ui.theme import (
     AXIS_COLOUR,
@@ -197,6 +208,43 @@ def _line_body(summary: str) -> str:
     return summary
 
 
+def _impact_lines(report: OutOfDate) -> tuple[str, ...]:
+    """The three-line impact summary. UXC3, D102.
+
+    Line 1 names the earliest stale stage. Line 2 lists the others and the
+    related decisions. Line 3 is the UXC3 sentence when data was not altered
+    and export is blocked.
+    """
+
+    if not report.stale_stages:
+        return ()
+    first = report.stale_stages[0]
+    lines = [f"Stage {first} {wording.STAGE_NAMES[first]} changed"]
+    pieces = [wording.STAGE_NAMES[number] for number in report.stale_stages[1:]]
+    if report.related:
+        count = len(report.related)
+        noun = "decision" if count == 1 else "decisions"
+        pieces.append(f"{count} related {noun}")
+    if pieces:
+        ending = "is now out of date." if len(pieces) == 1 else "are now out of date."
+        lines.append(f"{_join_and(pieces)} {ending}")
+    if report.data_altered and report.export_blocked is True:
+        lines.append(
+            "No data has been altered. Export remains blocked until these items are rerun or re-dispositioned."
+        )
+    return tuple(lines)
+
+
+def _join_and(parts: list[str]) -> str:
+    """Join with commas and a final 'and', without a comma before 'and'."""
+
+    if len(parts) == 1:
+        return parts[0]
+    if len(parts) == 2:
+        return f"{parts[0]} and {parts[1]}"
+    return ", ".join(parts[:-1]) + " and " + parts[-1]
+
+
 _READOUT_DEFAULT = "Move the pointer over a track to read the nearest actual sample."
 _NO_TRACKS = "No tracks: the depth axis did not pass."
 _LOAD_REASON = "A file is still being read."
@@ -240,6 +288,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._result: LoadResult | None = None
         self._worker: LoadWorker | None = None
         self._saved: Session | None = None
+        self._stamp = None
         self._recorded_since_run = 0
         self._queued_path: Path | None = None
         self._epoch = 0
@@ -454,6 +503,7 @@ class MainWindow(QtWidgets.QMainWindow):
         """Show that this file is being read, and nothing from the previous file. P18.2, P18.3, D100."""
 
         self._loading = True
+        self._stamp = None
         self._recorded_since_run = 0
         self.queue.set_pending_count(0)
         self._set_rerun_enabled(False)
@@ -489,10 +539,13 @@ class MainWindow(QtWidgets.QMainWindow):
         curves = self._loaded_curves(result)
         if result.run is not None:
             session = result.run.session_load.session
+            self._stamp = stamp_load(result.run)
             self.queue.set_items(session.findings, session, curves)
         elif result.partial is not None:
+            self._stamp = None
             self.queue.set_items(result.partial.findings, None, curves)
         else:
+            self._stamp = None
             self.queue.set_items((), None, curves)
         self._draw_tracks()
         self.queue.tree.setFocus()
@@ -874,16 +927,54 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         self._saved = recorded.session
         self._recorded_since_run += 1
-        self.queue.set_pending_count(self._recorded_since_run)
+        problem = self._show_freshness()
         self.queue.relabel(recorded.session)
         saved = f"Recorded for this well and saved to {recorded.path}."
         nxt = self.queue.next_open_id(finding.id)
         if nxt is None:
             self.queue._show_current(self.queue.tree.currentItem(), None)
             self.statusBar().showMessage(f"{saved} No open findings after this one.")
-            return
-        self.queue.select_finding(nxt)
-        self.statusBar().showMessage(saved)
+        else:
+            self.queue.select_finding(nxt)
+            self.statusBar().showMessage(saved)
+        if problem is not None:
+            self.queue.show_message(problem)
+
+    def _show_freshness(self) -> str | None:
+        """Mark what the saved session made stale, or say the check failed. D102, UXC3.
+
+        Returns the queue message when the check raises, and None when the
+        rail, the items and the summary were updated. A failed check marks
+        nothing. This does not run a stage.
+        """
+
+        if self._stamp is None or self._saved is None or self._result is None or self._result.run is None:
+            self.queue.clear_out_of_date()
+            self.queue.set_pending_count(self._recorded_since_run)
+            return None
+        before = {item.decision_id for item in self._result.run.session_load.session.decisions}
+        recorded_ids = tuple(
+            item.decision_id for item in self._saved.decisions if item.decision_id not in before
+        )
+        try:
+            report = out_of_date(self._stamp, self._saved, recorded_ids)
+        except ValueError as exc:
+            self.queue.clear_out_of_date()
+            self._show_rail(self._statuses(self._result))
+            self.queue.set_pending_count(self._recorded_since_run)
+            return f"Could not check what is out of date. {exc}"
+        if not report.stale_stages:
+            self.queue.clear_out_of_date()
+            self._show_rail(self._statuses(self._result))
+            self.queue.set_pending_count(self._recorded_since_run)
+            return None
+        statuses = self._statuses(self._result)
+        for number in report.stale_stages:
+            statuses[number] = StageStatus.STALE
+        self._show_rail(statuses)
+        self.queue.mark_out_of_date(report.stale_stages, report.causes)
+        self.queue.show_impact("\n".join(_impact_lines(report)))
+        return None
 
     def rerun(self) -> None:
         """Run the shown file again with the decisions saved beside it. D100, D47."""

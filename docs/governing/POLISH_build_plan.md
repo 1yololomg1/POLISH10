@@ -21,7 +21,7 @@ This document adds exactly two handles and nothing else:
 - **OD-nn** — an open decision listed in Part 1
 - **Pnn** — a Cursor prompt in Part 5
 
-Everything else keeps the handle its source document gave it: **Stage 0–10**, **D1–D101**, **F1–F19**, **UXC1–UXC10**, **DEP-UX-nn**, **C1–C7**. No "Phase" numbers appear here — milestones are named, not numbered, because the contracts document and the supplement each already have a different "Phase 0" (see OD-08).
+Everything else keeps the handle its source document gave it: **Stage 0–10**, **D1–D102**, **F1–F19**, **UXC1–UXC10**, **DEP-UX-nn**, **C1–C7**. No "Phase" numbers appear here — milestones are named, not numbered, because the contracts document and the supplement each already have a different "Phase 0" (see OD-08).
 
 Slots in prompts look like **⟦OD-nn: …⟧**. A prompt with an unfilled slot is not ready to send.
 
@@ -525,7 +525,7 @@ but was invented is the worst possible defect.
 
 ## Governing documents (in docs/governing/)
 - POLISH_pipeline_contracts.md — invariants C1–C7
-- POLISH_decision_register.md — decisions D1–D101, findings F1–F19
+- POLISH_decision_register.md — decisions D1–D102, findings F1–F19
 - POLISH_design_brief.md — interface intent
 - POLISH_UIUX_cohesion_supplement.md — UXC items (adopted: UXC1–UXC10, all ten)
 - POLISH_build_plan.md — open decisions OD-nn, prompts Pnn
@@ -2164,6 +2164,8 @@ run_well, and the applied and reasked decision ids in each scenario test.
 
 Revised 30 Oct 2026. The prompt below replaces the earlier draft.
 
+Sent 3 Dec 2026 with amendments A1–A6 and its screen part (P21 item 6); see the commit.
+
 ````text
 POLISH rebuild — P14: Dependency graph and staleness. (Revised 30 Oct 2026.
 The earlier draft told dispositions to become STALE, left "affects exported
@@ -2718,6 +2720,7 @@ UXC3, UXC4, UXC7; supplement §4.1–§4.3.
    and view (marked non-current, prior result still visible); a persistent impact
    summary built from P14's impact_summary, with direct recovery actions
    (re-run stage / go to items). Copy example from UXC3.
+   Rail, items and impact summary built with P14 (3 Dec 2026). Marking the depth view, and the export readiness summary (P22), are still to come.
 
 7. Decisions go through P13–P15 only. The UI keeps no decision state of its own.
 

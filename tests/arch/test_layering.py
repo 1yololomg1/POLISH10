@@ -35,6 +35,17 @@ def test_stages_model_decisions_and_tables_do_not_import_pipeline():
     assert offenders == []
 
 
+def test_stages_model_decisions_tables_and_pipeline_do_not_import_deps():
+    """Stages, the model, decisions, tables, and the pipeline do not import staleness. D102."""
+
+    offenders: list[str] = []
+    for folder in ("stages", "model", "decisions", "tables", "pipeline"):
+        for path, line, name in imported_names(_REPO / "polish" / folder):
+            if name == "polish.deps" or name.startswith("polish.deps."):
+                offenders.append(f"{path.relative_to(_REPO)}:{line} imports {name}")
+    assert offenders == []
+
+
 def test_stages_model_and_decisions_do_not_import_provenance():
     """Stages, the model, and decisions do not import the describe report. D95."""
 

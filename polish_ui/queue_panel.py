@@ -1,15 +1,20 @@
-"""Findings queue: a side panel, never a dialog. D79, D81, D86, D100, UXC2.
+"""Findings queue: a side panel, never a dialog. D79, D81, D86, D100, D102, UXC2, UXC3.
 
 Every item is shown the same way, in the same place: what POLISH observed,
 what it means, what you may do, what happens next. The words are the glossary
 sentences (D100). The code is the tooltip. Only the actions the engine permits
 and can carry out for that finding are offered. A question with six options
 or fewer shows them as radio buttons. More than six keeps the dropdown.
+
+An out-of-date finding keeps its row. The text gains "(Out of date)" and the
+row is italic. The impact summary replaces the pending line, and Go to items
+selects the first marked row (UXC3, D102).
 """
 
 from __future__ import annotations
 
 import html
+from collections.abc import Mapping
 
 from PySide6 import QtCore, QtWidgets
 
@@ -68,6 +73,8 @@ class QueuePanel(QtWidgets.QWidget):
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
+        self._stale_stages: frozenset[int] = frozenset()
+        self._stale_causes: dict[int, str] = {}
         self._session: Session | None = None
         self._mnemonics: dict[int, str] = {}
         self._shipped = load_shipped_tables()
@@ -105,6 +112,9 @@ class QueuePanel(QtWidgets.QWidget):
         self.pending.setWordWrap(True)
         self.pending.hide()
         self.rerun_button = QtWidgets.QPushButton("Re-run (Ctrl+R)")
+        self.go_to_items_button = QtWidgets.QPushButton("Go to items")
+        self.go_to_items_button.clicked.connect(self.go_to_first_marked)
+        self.go_to_items_button.hide()
 
         self.form = QtWidgets.QWidget()
         form = QtWidgets.QFormLayout(self.form)
@@ -130,6 +140,7 @@ class QueuePanel(QtWidgets.QWidget):
         pending_layout.setContentsMargins(0, 0, 0, 0)
         pending_layout.addWidget(self.pending, 1)
         pending_layout.addWidget(self.rerun_button)
+        pending_layout.addWidget(self.go_to_items_button)
         layout.addWidget(pending_row)
         self._show_current(None, None)
 
@@ -148,6 +159,9 @@ class QueuePanel(QtWidgets.QWidget):
 
         self._session = session
         self._mnemonics = {curve.ref.column_index: curve.original_mnemonic for curve in curves}
+        self._stale_stages = frozenset()
+        self._stale_causes = {}
+        self.go_to_items_button.hide()
         self.form.setEnabled(True)
         current = {} if session is None else current_decisions(session.decisions, session.held_ids)
         self.tree.clear()
@@ -173,14 +187,65 @@ class QueuePanel(QtWidgets.QWidget):
     def _finding_item(self, finding: FindingRecord, state: IssueDisposition) -> QtWidgets.QTreeWidgetItem:
         """One finding row: disposition words in the text, the code on the tooltip. D100."""
 
-        child = QtWidgets.QTreeWidgetItem([f"[{words(state)}] Stage {finding.stage}: {finding.message}"])
-        child.setToolTip(0, state.value)
-        child.setData(0, _FINDING_ROLE, (finding, state))
+        child = QtWidgets.QTreeWidgetItem([""])
+        self._paint_finding(child, finding, state)
         return child
+
+    def _paint_finding(self, child: QtWidgets.QTreeWidgetItem, finding: FindingRecord, state: IssueDisposition) -> None:
+        """Write one row, keeping an out-of-date mark when its stage is stale. D100, D102, UXC3."""
+
+        stale = finding.stage in self._stale_stages
+        prefix = "(Out of date) " if stale else ""
+        child.setText(0, f"{prefix}[{words(state)}] Stage {finding.stage}: {finding.message}")
+        tip = state.value
+        if stale:
+            tip = f"{tip}\nOut of date: {self._stale_causes.get(finding.stage, '')}"
+        child.setToolTip(0, tip)
+        font = self.tree.font()
+        font.setItalic(stale)
+        child.setFont(0, font)
+        child.setData(0, _FINDING_ROLE, (finding, state))
+
+    def mark_out_of_date(self, stages: tuple[int, ...], causes: Mapping[int, str]) -> None:
+        """Mark findings of these stages in place. The list is not rebuilt. D102, UXC3."""
+
+        self._stale_stages = frozenset(stages)
+        self._stale_causes = {number: causes[number] for number in causes}
+        self._repaint_findings()
+
+    def clear_out_of_date(self) -> None:
+        """Remove out-of-date marks. The list is not rebuilt. D102."""
+
+        self._stale_stages = frozenset()
+        self._stale_causes = {}
+        self.go_to_items_button.hide()
+        self._repaint_findings()
+
+    def show_impact(self, text: str) -> None:
+        """Show the impact summary in place of the pending line. UXC3, D102."""
+
+        self.pending.setText(text)
+        self.pending.show()
+        self.go_to_items_button.show()
+
+    def go_to_first_marked(self) -> None:
+        """Select the first out-of-date finding, in display order. UXC3, D102."""
+
+        for child in self._finding_items():
+            finding, _state = child.data(0, _FINDING_ROLE)
+            if finding.stage in self._stale_stages:
+                self.select_finding(finding.id)
+                return
+
+    def _repaint_findings(self) -> None:
+        for child in self._finding_items():
+            finding, state = child.data(0, _FINDING_ROLE)
+            self._paint_finding(child, finding, state)
 
     def set_pending_count(self, count: int) -> None:
         """Show how many decisions were saved since this run. Hidden at zero. D100."""
 
+        self.go_to_items_button.hide()
         if count <= 0:
             self.pending.hide()
             self.pending.setText("")
@@ -195,8 +260,9 @@ class QueuePanel(QtWidgets.QWidget):
     def relabel(self, session: Session) -> None:
         """Replace disposition labels from ``session`` without rebuilding the list. D100.
 
-        Order, messages, and which rows exist stay as they are. The detail
-        pane is left for the caller to refresh after it moves the selection.
+        Order, messages, and which rows exist stay as they are. An out-of-date
+        mark stays with its stage. The detail pane is left for the caller to
+        refresh after it moves the selection.
         """
 
         current = current_decisions(session.decisions, session.held_ids)
@@ -207,9 +273,7 @@ class QueuePanel(QtWidgets.QWidget):
                 finding, _state = child.data(0, _FINDING_ROLE)
                 decision = current.get(finding.id)
                 state = IssueDisposition.UNDISPOSITIONED if decision is None else decision.disposition.issue_disposition
-                child.setText(0, f"[{words(state)}] Stage {finding.stage}: {finding.message}")
-                child.setToolTip(0, state.value)
-                child.setData(0, _FINDING_ROLE, (finding, state))
+                self._paint_finding(child, finding, state)
 
     def next_open_id(self, after_id: str) -> str | None:
         """The next undispositioned finding after ``after_id``, in display order. D100."""

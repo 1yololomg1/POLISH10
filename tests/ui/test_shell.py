@@ -791,7 +791,16 @@ def test_a_closed_window_is_still_a_top_level_widget(qapp, tmp_path: Path):
 
 def test_only_loading_imports_the_engine_entry_points():
     root = Path(__file__).resolve().parents[2] / "polish_ui"
-    banned = {"run_well", "apply_decision", "save_session", "choose_changed_file"}
+    banned = {
+        "run_well",
+        "apply_decision",
+        "save_session",
+        "choose_changed_file",
+        "stamp_run",
+        "freshness",
+        "stale_stage_numbers",
+        "impact_summary",
+    }
     offenders: list[str] = []
     for path in sorted(root.rglob("*.py")):
         if path.name == "loading.py":
@@ -881,7 +890,7 @@ def _press(widget: QtWidgets.QWidget, token: str) -> None:
     if token in named:
         key = named[token]
     elif len(token) == 1 and token.isalpha():
-        key = getattr(QtCore.Qt.Key, f"Key_{token}")
+        key = getattr(QtCore.Qt.Key, f"Key_{token.upper()}")
     else:
         key = getattr(QtCore.Qt.Key, f"Key_{token}")
     QTest.keyClick(widget, key, modifiers)
@@ -1096,3 +1105,205 @@ def test_the_help_overlay_lists_every_binding(window, tmp_path: Path):
             assert f"Not built yet ({binding.prompt})" in text
     _press(window.queue.tree, "Esc")
     assert overlay.isHidden()
+
+
+def _null_body() -> str:
+    return _las(
+        null_line="",
+        curves="DEPT.M : DEPTH\nGR.GAPI : GAMMA\n",
+        data="0.0 -999.25\n1.0 40.0\n",
+        strt="0.0",
+        stop="1.0",
+        step="1.0",
+    )
+
+
+def _finding_rows(window: MainWindow) -> list[QtWidgets.QTreeWidgetItem]:
+    rows: list[QtWidgets.QTreeWidgetItem] = []
+    tree = window.queue.tree
+    for index in range(tree.topLevelItemCount()):
+        group = tree.topLevelItem(index)
+        for row in range(group.childCount()):
+            rows.append(group.child(row))
+    return rows
+
+
+def _row_finding(row: QtWidgets.QTreeWidgetItem):
+    return row.data(0, QtCore.Qt.ItemDataRole.UserRole)[0]
+
+
+def test_a_null_choice_marks_every_stage_until_rerun(window, app, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Recording the NULL choice marks Stages 0-4, and Re-run clears the marks. D102, UXC3."""
+
+    path = _write(tmp_path, _null_body())
+    window.open_path(path)
+    bodies = []
+    for number in range(5):
+        text = window.rail.item(number).text()
+        assert "\n" in text
+        bodies.append(text.split("\n", 1)[1])
+    calls: list[Path] = []
+    real = load_well
+
+    def spy(file_path: Path, **kwargs: object):
+        calls.append(file_path)
+        return real(file_path, **kwargs)
+
+    monkeypatch.setattr("polish_ui.window.load_well", spy)
+    _record_option(window, "null_undeclared", "-999.25", "the file uses -999.25")
+    assert calls == []
+    for number, body in enumerate(bodies):
+        text = window.rail.item(number).text()
+        head, _, rest = text.partition("\n")
+        assert head.endswith("Out of date: an earlier input changed")
+        assert rest == body
+        assert window.rail.item(number).toolTip() == "STALE"
+    stages = set()
+    for row in _finding_rows(window):
+        finding = _row_finding(row)
+        assert finding.stage in range(5)
+        assert row.text(0).startswith("(Out of date) ")
+        assert row.font(0).italic()
+        assert row.toolTip(0).split("\n", 1)[1].startswith("Out of date: ")
+        stages.add(finding.stage)
+    assert {0, 4} <= stages <= {0, 1, 2, 3, 4}
+    lines = window.queue.pending.text().splitlines()
+    assert lines == [
+        "Stage 0 Ingest changed",
+        "Depth Axis, Identification, Units and Validity are now out of date.",
+        "No data has been altered. Export remains blocked until these items are rerun or re-dispositioned.",
+    ]
+    assert not window.queue.go_to_items_button.isHidden()
+    codes = _display_codes()
+    for number in range(5):
+        assert _contains_code(window.rail.item(number).text(), codes) is None
+    for row in _finding_rows(window):
+        assert _contains_code(row.text(0), codes) is None
+    assert _contains_code(window.queue.pending.text(), codes) is None
+    window.show()
+    window.activateWindow()
+    window.queue.tree.setFocus()
+    app.processEvents()
+    _press(window.queue.tree, "Ctrl+R")
+    app.processEvents()
+    assert len(calls) == 1
+    for number in range(5):
+        assert "Out of date" not in window.rail.item(number).text().split("\n", 1)[0]
+        assert window.rail.item(number).toolTip() != "STALE"
+    for row in _finding_rows(window):
+        assert not row.text(0).startswith("(Out of date) ")
+        assert row.font(0).italic() is False
+    assert window.queue.go_to_items_button.isHidden()
+    assert window.queue.pending.isHidden()
+
+
+def test_a_mapping_marks_identification_and_the_stages_after_it(window, tmp_path: Path):
+    body = _las(curves="DEPT.M : DEPTH\nAPPLE.GAPI : FRUIT\nDT.US/FT : SONIC\n")
+    window.open_path(_write(tmp_path, body))
+    _choose(window, "mnemonic_unrecognised", UserAction.MAP_EXPLICITLY)
+    window.queue.family_box.setCurrentText("GAMMA_RAY_TOTAL")
+    window.queue.reason_edit.setText("behaves as gamma ray")
+    window.queue.record_button.click()
+    assert window.queue.message.text() == ""
+    for number in (0, 1):
+        assert "Out of date" not in window.rail.item(number).text().split("\n", 1)[0]
+    for number in (2, 3, 4):
+        head = window.rail.item(number).text().split("\n", 1)[0]
+        assert head.endswith("Out of date: an earlier input changed")
+        assert window.rail.item(number).toolTip() == "STALE"
+    for row in _finding_rows(window):
+        stage = _row_finding(row).stage
+        marked = row.text(0).startswith("(Out of date) ")
+        if stage in (2, 3, 4):
+            assert marked
+            assert row.font(0).italic()
+        if stage in (0, 1):
+            assert not marked
+    lines = window.queue.pending.text().splitlines()
+    assert lines[0] == "Stage 2 Identification changed"
+    assert lines[1] == "Units and Validity are now out of date."
+
+
+def test_an_acknowledgement_shows_the_pending_line_and_no_stale_mark(window, tmp_path: Path):
+    path = _write(tmp_path, _las())
+    window.open_path(path)
+    _choose(window, "vers_parsed_as_2", UserAction.ACKNOWLEDGE)
+    window.queue.record_button.click()
+    _assert_not_stale(window)
+    assert window.queue.pending.text() == (
+        "1 decision recorded and saved since this run. "
+        "Choices and mappings change the results only when you re-run."
+    )
+
+
+def test_an_all_wells_pass_default_is_not_marked_when_another_item_is_acknowledged(window, tmp_path: Path):
+    from polish.decisions.apply import apply_decision
+    from polish.decisions.session import save_session
+    from polish.model.findings import DecisionActor, DecisionScope
+    from polish.pipeline.run import run_well
+
+    body = _las(curves="DEPT.M : DEPTH\nGR_MAIN.GAPI : GAMMA\nGR_REF.GAPI : GAMMA\n")
+    rule_dir = tmp_path / "rule"
+    rule_dir.mkdir()
+    rule_path = _write(rule_dir, body, "rule.las")
+    ran = run_well(rule_path, app_data=window._app_data, local_tables_directory=window._tables)
+    question = next(item for item in ran.identification.findings if item.check == "pass_default")
+    saved = apply_decision(
+        ran.session_load.session,
+        question,
+        UserAction.CHOOSE_OPTION,
+        reason="use the main pass on every well",
+        chosen_option="main pass",
+        scope=DecisionScope.LOCAL_RULE,
+        app_data=window._app_data,
+    )
+    save_session(saved)
+    window.open_path(_write(tmp_path, body, "second.las"))
+    assert any(
+        item.actor is DecisionActor.DEFAULT_APPLIED for item in window._result.run.session_load.session.decisions
+    )
+    _choose(window, "vers_parsed_as_2", UserAction.ACKNOWLEDGE)
+    window.queue.record_button.click()
+    _assert_not_stale(window)
+    assert "recorded and saved since this run" in window.queue.pending.text()
+
+
+def test_go_to_items_selects_the_first_marked_finding(window, tmp_path: Path):
+    window.open_path(_write(tmp_path, _null_body()))
+    _record_option(window, "null_undeclared", "-999.25", "the file uses -999.25")
+    marked = [row for row in _finding_rows(window) if row.text(0).startswith("(Out of date) ")]
+    assert marked
+    window.queue.go_to_items_button.click()
+    assert window.queue.tree.currentItem() is marked[0]
+
+
+def test_keys_to_the_focused_widget_record_the_null_choice(window, app, tmp_path: Path):
+    path = _write(tmp_path, _null_body())
+    window.open_path(path)
+    assert window.queue.select_finding(_finding(window, "null_undeclared").id)
+    window.show()
+    window.activateWindow()
+    window.queue.tree.setFocus()
+    app.processEvents()
+    for token in ("1", "t", "e", "s", "t", "Enter"):
+        target = QtWidgets.QApplication.focusWidget()
+        assert target is not None
+        _press(target, token)
+        app.processEvents()
+    payload = json.loads(session_path(path).read_text(encoding="utf-8"))
+    decision = payload["decisions"][-1]
+    assert decision["action"] == "CHOOSE_OPTION"
+    assert decision["chosen_option"] == "-999.25"
+    assert decision["reason"] == "test"
+    for number in range(5):
+        assert window.rail.item(number).text().split("\n", 1)[0].endswith("Out of date: an earlier input changed")
+
+
+def _assert_not_stale(window: MainWindow) -> None:
+    for number in range(5):
+        assert "Out of date" not in window.rail.item(number).text().split("\n", 1)[0]
+    for row in _finding_rows(window):
+        assert not row.text(0).startswith("(Out of date) ")
+        assert row.font(0).italic() is False
+    assert window.queue.go_to_items_button.isHidden()
+    assert not window.queue.pending.isHidden()

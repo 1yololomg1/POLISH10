@@ -186,7 +186,12 @@ def _qt_key(token: str):
 
 
 def _press_keys(window: object, application: object, keys: tuple[str, ...]) -> None:
-    """Press keys with focus in the findings list. D100."""
+    """Press each key to the widget that has focus. D100, D102.
+
+    Focus starts in the findings list. A key that moves focus, such as a
+    numbered option, is followed by keys to that widget. When nothing has
+    focus, the key goes to the findings list.
+    """
 
     from PySide6.QtTest import QTest
 
@@ -196,7 +201,8 @@ def _press_keys(window: object, application: object, keys: tuple[str, ...]) -> N
     application.processEvents()
     for token in keys:
         key, modifiers = _qt_key(token)
-        QTest.keyClick(window.queue.tree, key, modifiers)
+        target = application.focusWidget() or window.queue.tree
+        QTest.keyClick(target, key, modifiers)
         application.processEvents()
 
 
