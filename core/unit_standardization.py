@@ -209,19 +209,13 @@ class IndustryUnitStandardizer:
         conversion_frame = ttk.Frame(unit_frame)
         conversion_frame.pack(fill='x', pady=5)
         
-        ttk.Label(conversion_frame, text="Conversion Standard:").pack(anchor='w')
+        # Depth in feet is the Depth unit choice, not a conversion standard.
+        # The variable stays so any later reader of it still finds it.
         self.unit_standard_var = tk.StringVar(value="SI_Modified")
-        
-        unit_standards = [
-            ("SI Modified (Industry Standard)", "SI_Modified"),
-            ("Imperial/API Standard", "Imperial"), 
-            ("Mixed Industry Standard", "Mixed"),
-            ("Keep Original Units", "Original")
-        ]
-        
-        for text, value in unit_standards:
-            ttk.Radiobutton(conversion_frame, text=text, value=value, 
-                           variable=self.unit_standard_var).pack(anchor='w', padx=20, pady=2)
+        ttk.Label(
+            conversion_frame,
+            text="Converts to metric (SI). For depth in feet, use Depth unit above.",
+        ).pack(anchor='w')
         
         # Conversion preview button
         preview_frame = ttk.Frame(unit_frame)

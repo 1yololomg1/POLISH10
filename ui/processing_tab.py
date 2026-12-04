@@ -212,11 +212,14 @@ class ProcessingTabMixin:
         
         # Update label when scale or depth spacing changes
         def update_gap_label(*args):
-            pts = self.max_gap_var.get()
-            spacing = self.depth_spacing_var.get()
-            distance = pts * spacing
-            unit = self._current_depth_unit()
-            self.gap_size_label.config(text=f"{pts} pts ({distance:.1f} {unit})")
+            try:
+                pts = self.max_gap_var.get()
+                spacing = self.depth_spacing_var.get()
+                distance = pts * spacing
+                unit = self._current_depth_unit()
+                self.gap_size_label.config(text=f"{pts} pts ({distance:.1f} {unit})")
+            except (tk.TclError, ValueError):
+                self.gap_size_label.config(text="—")
         
         self.max_gap_var.trace_add("write", update_gap_label)
         self.depth_spacing_var.trace_add("write", update_gap_label)
@@ -246,11 +249,14 @@ class ProcessingTabMixin:
         
         # Update physical distance label when threshold or depth spacing changes
         def update_large_gap_physical(*args):
-            pts = self.large_gap_threshold_var.get()
-            spacing = self.depth_spacing_var.get()
-            distance = pts * spacing
-            unit = self._current_depth_unit()
-            self.large_gap_physical_label.config(text=f"points ({distance:.1f} {unit})")
+            try:
+                pts = self.large_gap_threshold_var.get()
+                spacing = self.depth_spacing_var.get()
+                distance = pts * spacing
+                unit = self._current_depth_unit()
+                self.large_gap_physical_label.config(text=f"points ({distance:.1f} {unit})")
+            except (tk.TclError, ValueError):
+                self.large_gap_physical_label.config(text="—")
         
         self.large_gap_threshold_var.trace_add("write", update_large_gap_physical)
         self.depth_spacing_var.trace_add("write", update_large_gap_physical)
@@ -281,11 +287,14 @@ class ProcessingTabMixin:
         
         # Update label when scale or depth spacing changes
         def update_geo_gap_label(*args):
-            pts = self.geological_gap_threshold_var.get()
-            spacing = self.depth_spacing_var.get()
-            distance = pts * spacing
-            unit = self._current_depth_unit()
-            self.geo_gap_label.config(text=f"{pts} pts ({distance:.1f} {unit})")
+            try:
+                pts = self.geological_gap_threshold_var.get()
+                spacing = self.depth_spacing_var.get()
+                distance = pts * spacing
+                unit = self._current_depth_unit()
+                self.geo_gap_label.config(text=f"{pts} pts ({distance:.1f} {unit})")
+            except (tk.TclError, ValueError):
+                self.geo_gap_label.config(text="—")
         
         self.geological_gap_threshold_var.trace_add("write", update_geo_gap_label)
         self.depth_spacing_var.trace_add("write", update_geo_gap_label)
@@ -319,7 +328,7 @@ class ProcessingTabMixin:
         ttk.Checkbutton(advanced_tab, text="Enable Quality Control", 
                        variable=self.qc_enabled_var).pack(anchor='w', pady=5, padx=10)
         
-        self.outlier_detection_var = tk.BooleanVar(value=True)
+        self.outlier_detection_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(advanced_tab, text="Outlier Detection", 
                        variable=self.outlier_detection_var).pack(anchor='w', pady=5, padx=10)
         

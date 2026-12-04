@@ -1832,31 +1832,66 @@ class ScaleAwareProcessor:
         return result
     
     def _log_space_denoise(self, data):
-        """Denoising in log space for multiplicative noise"""
-        
-        positive_data = np.maximum(data, 0.01)
-        log_data = np.log10(positive_data)
-        
-        # Apply gentle smoothing in log space
+        """Denoise each run of present samples in log space.
+
+        Savitzky-Golay uses a window of 5. A null inside that window used to
+        turn the neighbouring outputs null, including the measured samples at
+        both ends of a log once those ends are left null. Each run is filtered
+        on its own, a run shorter than 5 is left unchanged, and nulls stay null.
+        """
+        values = np.asarray(data, dtype=float)
+        result = values.copy()
+        window = 5
+        finite = np.isfinite(values)
+        if not np.any(finite):
+            return result
         from scipy.signal import savgol_filter
-        smoothed_log = savgol_filter(log_data, window_length=5, polyorder=2)
-        
-        result = 10 ** smoothed_log
-        
+        padded = np.concatenate((np.array([False]), finite, np.array([False])))
+        changes = np.diff(padded.astype(np.int8))
+        starts = np.flatnonzero(changes == 1)
+        ends = np.flatnonzero(changes == -1)
+        for start, end in zip(starts, ends):
+            if end - start < window:
+                continue
+            segment = values[start:end]
+            log_data = np.log10(np.maximum(segment, 0.01))
+            smoothed = 10 ** savgol_filter(log_data, window_length=window, polyorder=2)
+            # A degree-2 fit in log space overshoots a peak, and 10** turns
+            # that into a value this run never had. Keep the run's own range.
+            low = float(np.min(segment))
+            high = float(np.max(segment))
+            result[start:end] = np.minimum(np.maximum(smoothed, low), high)
         return result
     
     def _edge_preserving_denoise(self, data):
-        """Edge-preserving denoising for bounded data"""
-        
-        # Use bilateral filtering for edge preservation
+        """Edge-preserving denoising for bounded data, one run at a time.
+
+        gaussian_filter1d at sigma 1 with its default truncate of 4 uses a
+        kernel 9 samples wide. A null in that kernel used to null the
+        neighbours. A run shorter than the kernel is left unchanged, nulls
+        stay null, and the result stays inside 0 to 1.
+        """
+        values = np.asarray(data, dtype=float)
+        result = values.copy()
+        sigma = 1.0
+        truncate = 4.0
+        window = 2 * int(truncate * sigma + 0.5) + 1
+        finite = np.isfinite(values)
+        if not np.any(finite):
+            return result
         from scipy.ndimage import gaussian_filter1d
-        
-        # Apply gentle Gaussian smoothing
-        smoothed = gaussian_filter1d(data, sigma=1.0)
-        
-        # Ensure bounds are preserved
-        result = np.clip(smoothed, 0, 1)
-        
+        padded = np.concatenate((np.array([False]), finite, np.array([False])))
+        changes = np.diff(padded.astype(np.int8))
+        starts = np.flatnonzero(changes == 1)
+        ends = np.flatnonzero(changes == -1)
+        for start, end in zip(starts, ends):
+            if end - start < window:
+                continue
+            segment = values[start:end]
+            smoothed = gaussian_filter1d(segment, sigma=sigma)
+            low = float(np.min(segment))
+            high = float(np.max(segment))
+            result[start:end] = np.clip(np.minimum(np.maximum(smoothed, low), high), 0, 1)
         return result
     
     def _interpolate_gaps(self, data):
@@ -2530,7 +2565,7 @@ class AdvancedPreprocessingApplication(WellLoadingMixin, AppUIMixin):
         # Use instance created during __init__
         self.geological_gap_threshold_var = tk.IntVar(value=GAP_THRESHOLD_GEOLOGICAL)  # Geological gap threshold
         self.qc_enabled_var = tk.BooleanVar(value=True)
-        self.outlier_detection_var = tk.BooleanVar(value=True)
+        self.outlier_detection_var = tk.BooleanVar(value=False)
         self.range_validation_var = tk.BooleanVar(value=True)
         self.parallel_processing_var = tk.BooleanVar(value=False)
         self.uncertainty_quantification_var = tk.BooleanVar(value=True)
@@ -8283,7 +8318,7 @@ Your feedback contributes to software quality and reliability.
         """
         try:
             from datetime import datetime as _dt
-            from decimal import Decimal, InvalidOperation
+            from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
             def format_number(val):
                 # Positional, not 6 significant digits: 10000.25 must stay
@@ -8389,11 +8424,13 @@ Your feedback contributes to software quality and reliability.
             # 1. Resampled spacing, when given.
             # 2. The source STEP, when it is a number other than 0 and its
             #    length unit is the exported depth unit. Feet converted to
-            #    metres uses 0.3048, the factor in core/unit_standardization.py.
+            #    metres uses 0.3048. Metres converted to feet divides by
+            #    0.3048 and rounds to 6 decimals (0.25 m is 0.820210 ft).
             # 3. One equal gap between consecutive depths of the whole column,
             #    compared as decimals of the formatted text.
             # 4. Otherwise 0.
             magnitude = None
+            metres_step_in_feet = False
             if resampled_spacing is not None:
                 try:
                     resampled_number = Decimal(str(resampled_spacing))
@@ -8433,6 +8470,11 @@ Your feedback contributes to software quality and reliability.
                             magnitude = abs(step_number)
                         elif step_kind == 'ft' and export_kind == 'm' and source_kind == 'ft':
                             magnitude = abs(step_number * Decimal('0.3048'))
+                        elif step_kind == 'm' and export_kind == 'ft' and source_kind == 'm':
+                            magnitude = abs(step_number / Decimal('0.3048')).quantize(
+                                Decimal('0.000001'), rounding=ROUND_HALF_UP
+                            )
+                            metres_step_in_feet = True
             if magnitude is None and len(all_depth_texts) >= 2:
                 try:
                     depth_decimals = [Decimal(text) for text in all_depth_texts]
@@ -8452,7 +8494,12 @@ Your feedback contributes to software quality and reliability.
                     negative = Decimal(all_depth_texts[-1]) < Decimal(all_depth_texts[0])
                 except InvalidOperation:
                     negative = False
-            step_text = plain_decimal(magnitude)
+            if metres_step_in_feet and magnitude is not None:
+                # Keep the sixth decimal. plain_decimal would turn 0.820210
+                # into 0.82021.
+                step_text = format(magnitude, 'f')
+            else:
+                step_text = plain_decimal(magnitude)
             if negative and step_text != '0':
                 step_text = '-' + step_text
             if all_depth_texts:
@@ -10080,7 +10127,12 @@ Your feedback contributes to software quality and reliability.
         1 ft = 0.3048 m exactly. The depth curve's unit becomes F or M.
         Choosing the well's own unit leaves the column unchanged. Other
         curves, including elevations, are not converted.
+
+        Feet without resampling are rounded to 6 decimals. The exact
+        converted minimum and maximum are kept for the resampled grid.
         """
+        self._depth_unit_converted = False
+        self._converted_depth_bounds = None
         if self.processed_data is None:
             return
         target = self._chosen_depth_output_unit()
@@ -10090,9 +10142,13 @@ Your feedback contributes to software quality and reliability.
         column = self._depth_column_name()
         if column is None or column not in self.processed_data.columns:
             return
-        from decimal import Decimal
+        from decimal import Decimal, ROUND_HALF_UP
         feet = Decimal('0.3048')
+        quantum = Decimal('0.000001')
+        resample_on = hasattr(self, 'resample_var') and bool(self.resample_var.get())
+        round_feet = target == 'ft' and not resample_on
         converted = []
+        exact_values = []
         for value in pd.to_numeric(self.processed_data[column], errors='coerce'):
             if pd.isna(value):
                 converted.append(np.nan)
@@ -10102,8 +10158,13 @@ Your feedback contributes to software quality and reliability.
                 number = number / feet
             elif current == 'ft' and target == 'm':
                 number = number * feet
-            converted.append(float(number))
+            exact_values.append(number)
+            stored = number.quantize(quantum, rounding=ROUND_HALF_UP) if round_feet else number
+            converted.append(float(stored))
         self.processed_data[column] = converted
+        if exact_values:
+            self._converted_depth_bounds = (min(exact_values), max(exact_values))
+        self._depth_unit_converted = True
         new_unit = 'F' if target == 'ft' else 'M'
         info = self.curve_info.get(column)
         if not isinstance(info, dict):
@@ -10314,12 +10375,25 @@ Your feedback contributes to software quality and reliability.
                     removed_count = original_data_count - validated_data_count
                     if removed_count > 0:
                         self.log_processing(f"Range validation: Removed {removed_count} out-of-range values from {column}")
+
+                # Measured range: after range validation, before outlier removal.
+                finite_measured = np.asarray(data, dtype=float)
+                finite_measured = finite_measured[np.isfinite(finite_measured)]
+                if finite_measured.size:
+                    measured_min = float(np.min(finite_measured))
+                    measured_max = float(np.max(finite_measured))
+                else:
+                    measured_min = None
+                    measured_max = None
                 
                 # Step 2: Outlier detection using IQR method
                 if self.outlier_detection_var.get():
                     outlier_mask = self.detect_outliers_for_curve(column, data)
-                    outlier_count = np.sum(outlier_mask)
+                    outlier_count = int(np.sum(outlier_mask))
                     if outlier_count > 0:
+                        self.log_processing(
+                            f"Outlier Detection removed {outlier_count} measured samples from {column}."
+                        )
                         self.log_processing(f"Outlier detection: {outlier_count} outliers identified in {column}")
                         
                         # Convert outliers to NaN for gap filling
@@ -10506,6 +10580,30 @@ Your feedback contributes to software quality and reliability.
                                     self.log_processing(f"Applied cross-well prior bounds to {column}: [{low:.3g}, {high:.3g}]")
                 except Exception as e:
                     self.log_processing(f"Cross-well prior refinement skipped for {column}: {e}")
+
+                # One gap rule and one range rule, after whichever filler ran
+                # and after the cross-well clip, before denoising.
+                filled_data, n_unbracketed, _cleared = keep_fills_with_data_on_both_sides(
+                    data, filled_data
+                )
+                if n_unbracketed:
+                    self.log_processing(
+                        f"{column}: {n_unbracketed} samples with no value above or "
+                        "below them, not filled."
+                    )
+                filled_data, _n_redone, range_log = redo_gaps_outside_measured_range(
+                    data, filled_data, measured_min, measured_max, column
+                )
+                if range_log:
+                    self.log_processing(range_log)
+                gap_result['filled_data'] = filled_data
+                quality_metrics = gap_result.get('quality_metrics')
+                if not isinstance(quality_metrics, dict):
+                    quality_metrics = {}
+                    gap_result['quality_metrics'] = quality_metrics
+                present_before = int(np.sum(~np.isnan(np.asarray(data, dtype=float))))
+                present_after = int(np.sum(~np.isnan(np.asarray(filled_data, dtype=float))))
+                quality_metrics['total_points_filled'] = max(0, present_after - present_before)
                 
                 # Step 3: Scale-aware denoising
                 self.log_processing(f"Scale-aware denoising for {column}...")
@@ -10546,6 +10644,43 @@ Your feedback contributes to software quality and reliability.
                             'quality': 0.5
                         }
                 
+                # The gap rule again, in case denoising refilled an open end.
+                if len(np.asarray(final_data)) == len(np.asarray(data)):
+                    final_data, _n_unbracketed, n_cleared = keep_fills_with_data_on_both_sides(
+                        data, final_data
+                    )
+                    if n_cleared:
+                        self.log_processing(
+                            f"{column}: {n_cleared} samples with no value above or "
+                            "below them, not filled."
+                        )
+                else:
+                    self.log_processing(
+                        f"{column}: gap rule skipped on the denoised curve because its "
+                        "length does not match the curve before filling."
+                    )
+
+                # Denoising can carry a peak past the measured range, including
+                # the fallback smoother used when the scale-aware filter cannot
+                # be imported. Bring those samples back. A sample that was
+                # present stays present.
+                if measured_min is not None and measured_max is not None:
+                    final_arr = np.array(final_data, dtype=float, copy=True)
+                    finite = np.isfinite(final_arr)
+                    too_low = finite & (final_arr < measured_min)
+                    too_high = finite & (final_arr > measured_max)
+                    n_brought = int(np.sum(too_low | too_high))
+                    if n_brought:
+                        final_arr[too_low] = measured_min
+                        final_arr[too_high] = measured_max
+                        low_text = np.format_float_positional(measured_min, unique=True, trim='-')
+                        high_text = np.format_float_positional(measured_max, unique=True, trim='-')
+                        self.log_processing(
+                            f"{column}: {n_brought} denoised samples brought back inside "
+                            f"the measured range {low_text}\u2013{high_text}."
+                        )
+                    final_data = final_arr
+
                 # Update processed data
                 self.processed_data[column] = final_data
                 
@@ -12256,7 +12391,13 @@ Your feedback contributes to software quality and reliability.
                 pass
 
     def resample_to_standard_spacing(self, depth_column: str, target_spacing: float) -> None:
-        """Resample `processed_data` onto a uniform depth grid using index interpolation."""
+        """Resample `processed_data` onto a uniform depth grid using index interpolation.
+
+        When the depth unit was converted, the grid is every whole multiple of
+        the step from the first one at or after the converted first depth to
+        the last one at or before the converted last depth. The well's own
+        unit keeps the historical grid, which starts at the first depth.
+        """
         try:
             if (self.processed_data is None or
                 depth_column not in self.processed_data.columns or
@@ -12273,7 +12414,7 @@ Your feedback contributes to software quality and reliability.
                 return
 
             spacing = float(target_spacing)
-            from decimal import Decimal, ROUND_HALF_UP
+            from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP
             exact = getattr(self, '_depth_spacing_exact', None)
             if not isinstance(exact, Decimal):
                 exact = Decimal(str(spacing))
@@ -12282,7 +12423,51 @@ Your feedback contributes to software quality and reliability.
             if '.' in fraction_text:
                 fraction_places = len(fraction_text.split('.', 1)[1].rstrip('0'))
             recorded_spacing = spacing
-            if fraction_places > 6:
+            if getattr(self, '_depth_unit_converted', False):
+                # Whole multiples of the step. A step with more than 6 decimals
+                # (2 in = 1/6 ft) is still those multiples, then each depth and
+                # the recorded STEP are rounded to 6 decimals.
+                bounds = getattr(self, '_converted_depth_bounds', None)
+                if (
+                    isinstance(bounds, tuple)
+                    and len(bounds) == 2
+                    and isinstance(bounds[0], Decimal)
+                    and isinstance(bounds[1], Decimal)
+                ):
+                    start_depth, stop_depth = bounds
+                else:
+                    start_depth = Decimal(str(dmin))
+                    stop_depth = Decimal(str(dmax))
+                if exact <= 0 or stop_depth < start_depth:
+                    return
+                first_index = (start_depth / exact).to_integral_value(rounding=ROUND_CEILING)
+                last_index = (stop_depth / exact).to_integral_value(rounding=ROUND_FLOOR)
+                if last_index < first_index:
+                    self.log_processing(
+                        "Converted depth grid is empty: no multiple of the step "
+                        "falls inside the converted depth range."
+                    )
+                    return
+                quantum = Decimal('0.000001')
+                points = []
+                index = first_index
+                while index <= last_index:
+                    value = index * exact
+                    if fraction_places > 6:
+                        value = value.quantize(quantum, rounding=ROUND_HALF_UP)
+                    points.append(float(value))
+                    index += 1
+                new_depth = np.asarray(points, dtype=float)
+                if fraction_places > 6:
+                    written = exact.quantize(quantum, rounding=ROUND_HALF_UP)
+                    recorded_spacing = float(written)
+                    self.log_processing(
+                        f"Depth spacing {fraction_text} has more than 6 decimal places; "
+                        f"depths and STEP are written to 6 decimals ({format(written, 'f')})."
+                    )
+                else:
+                    recorded_spacing = float(exact)
+            elif fraction_places > 6:
                 # 2 in = 1/6 ft, which is not a 6-decimal step. The grid is
                 # STRT + i * step exactly, then each depth and the recorded
                 # STEP are written to 6 decimals.
@@ -15016,6 +15201,120 @@ def _spacing_preset_text(value, spacing_unit):
             rendered = rendered.rstrip("0").rstrip(".")
         return f"{rendered} in"
     return f"{value} {spacing_unit}"
+
+
+def keep_fills_with_data_on_both_sides(before, filled):
+    """Null filled samples that have no value above or below them.
+
+    ``before`` is the curve after range validation and outlier removal.
+    A sample that was already present stays. A gap is kept only when that
+    curve has a value before the gap and a value after it, which is the
+    same limit as resampling with ``limit_area='inside'``. The top and
+    bottom of a log, and a run removed at either end, stay null.
+
+    Args:
+        before: Array before gap filling.
+        filled: Array after gap filling, the same length as ``before``.
+
+    Returns:
+        tuple: corrected array, the number of samples with no value above
+        or below them, and how many non-null fills were set back to null.
+
+    Raises:
+        ValueError: The two arrays do not have the same shape.
+    """
+    before_arr = np.asarray(before, dtype=float)
+    filled_arr = np.array(filled, dtype=float, copy=True)
+    if before_arr.shape != filled_arr.shape:
+        raise ValueError("gap rule inputs must have the same shape")
+    present = np.isfinite(before_arr)
+    unbracketed = np.zeros(before_arr.shape, dtype=bool)
+    if not np.any(present):
+        unbracketed[:] = True
+    else:
+        indices = np.flatnonzero(present)
+        first = int(indices[0])
+        last = int(indices[-1])
+        if first > 0:
+            unbracketed[:first] = True
+        if last + 1 < unbracketed.size:
+            unbracketed[last + 1:] = True
+    n_unbracketed = int(np.sum(unbracketed))
+    n_cleared = int(np.sum(unbracketed & np.isfinite(filled_arr)))
+    filled_arr[unbracketed] = np.nan
+    return filled_arr, n_unbracketed, n_cleared
+
+
+def redo_gaps_outside_measured_range(before, filled, measured_min, measured_max, curve):
+    """Replace an out-of-range gap with the straight line between its neighbours.
+
+    The measured range is the minimum and maximum after range validation and
+    before outlier removal. When any fill in a gap falls outside that range,
+    the whole gap is rewritten as the straight line between the values on
+    either side. A gap with a value on only one side is left to the gap rule.
+
+    Args:
+        before: Array before gap filling.
+        filled: Array after gap filling, the same length as ``before``.
+        measured_min: Lower end of the measured range, or None when unset.
+        measured_max: Upper end of the measured range, or None when unset.
+        curve: Curve name used in the log line.
+
+    Returns:
+        tuple: corrected array, number of gaps rewritten, and the log line
+        or None when no gap was rewritten. The log line is the text
+        ``log_processing`` writes.
+
+    Raises:
+        ValueError: The two arrays do not have the same shape.
+    """
+    before_arr = np.asarray(before, dtype=float)
+    filled_arr = np.array(filled, dtype=float, copy=True)
+    if before_arr.shape != filled_arr.shape:
+        raise ValueError("range rule inputs must have the same shape")
+    if measured_min is None or measured_max is None:
+        return filled_arr, 0, None
+    low = float(measured_min)
+    high = float(measured_max)
+    present = np.isfinite(before_arr)
+    n_redone = 0
+    length = before_arr.size
+    index = 0
+    while index < length:
+        if present[index]:
+            index += 1
+            continue
+        start = index
+        while index < length and not present[index]:
+            index += 1
+        end = index
+        if start == 0 or end == length:
+            continue
+        segment = filled_arr[start:end]
+        finite = segment[np.isfinite(segment)]
+        if finite.size == 0:
+            continue
+        if not (np.any(finite < low) or np.any(finite > high)):
+            continue
+        left = float(before_arr[start - 1])
+        right = float(before_arr[end])
+        count = end - start
+        position = np.arange(1, count + 1, dtype=float)
+        line = left + (right - left) * (position / (count + 1))
+        # The line between two measured values stays inside the range.
+        # The clip removes a rounding error that would otherwise count
+        # as leaving it.
+        filled_arr[start:end] = np.minimum(np.maximum(line, low), high)
+        n_redone += 1
+    if n_redone == 0:
+        return filled_arr, 0, None
+    low_text = np.format_float_positional(low, unique=True, trim='-')
+    high_text = np.format_float_positional(high, unique=True, trim='-')
+    message = (
+        f"{curve}: {n_redone} gaps redone as straight lines; "
+        f"their fills left the measured range {low_text}\u2013{high_text}."
+    )
+    return filled_arr, n_redone, message
 
 
 def _spacing_unit_caption(spacing_unit):
