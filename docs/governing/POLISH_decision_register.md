@@ -1,4 +1,4 @@
-# POLISH — Decision Register (D1–D102)
+# POLISH — Decision Register (D1–D103)
 
 **Compiled 13 September 2026. Revision 2** — external review folded in.
 Companion document to the four-pass review.
@@ -244,14 +244,14 @@ narrow to hold it. A reviewer should weight scepticism accordingly.
 
 | ID | Decision | Source | Status |
 |---|---|---|---|
-| D96 | A finding's id is built from its stage, the check that raised it and what it is about (column and mnemonic, section, line, field, family, prefix, rule or gap position), never from its position in a run or from observed values. A decision records a digest of its finding's evidence; when the evidence differs, the decision is held and reported, not applied. The session file schema is 2. | AC | NEW — owner AC, 28 Oct 2026. |
+| D96 | A finding's id is built from its stage, the check that raised it and what it is about (column and mnemonic, section, line, field, family, prefix, rule or gap position), never from its position in a run or from observed values. A decision records a digest of its finding's evidence; when the evidence differs, the decision is held and reported, not applied. The session file schema is 2. | AC | NEW — owner AC, 28 Oct 2026. Session schema 3 from D103 (P15 prompt, approved by the owner by sending it, 4 Dec 2026). |
 
 ## 17. Added 29 October 2026 (owner)
 
 | ID | Decision | Source | Status |
 |---|---|---|---|
 | D97 | Consistency between the code and the governing documents is checked by tests in tests/governance/: state names and the action matrix against the glossary, cited rows against the register, the register's Count section and D-range, the governing-document list, and public docstrings. CI installs test-only dependencies from requirements-dev.txt. Pre-commit hooks only check; they never rewrite a file. ruff format is not adopted. | AC | NEW — owner AC, 29 Oct 2026. |
-| D98 | run_well runs Stages 0–4 of one well with its saved answers and writes nothing. Answers are applied in dependency order: a Stage 1 depth-unit choice, then mappings, then pass choices, then unit choices. Each answer is matched only against the run where its kind of question is raised, with every earlier kind applied. An answer a stage used is applied, not unmatched; its question and evidence fingerprint stay linked. run_well never answers the changed-file question. | AC | NEW — owner AC, 29 Oct 2026. A Stage 1 depth-unit choice is read against the Stage 1 run with no answers and applied before the later answers (P13j prompt, approved by the owner by sending it, 19 Nov 2026). |
+| D98 | run_well runs Stages 0–4 of one well with its saved answers and writes nothing. Answers are applied in dependency order: a Stage 1 depth-unit choice, then mappings, then pass choices, then unit choices. Each answer is matched only against the run where its kind of question is raised, with every earlier kind applied. An answer a stage used is applied, not unmatched; its question and evidence fingerprint stay linked. run_well never answers the changed-file question. | AC | NEW — owner AC, 29 Oct 2026. A Stage 1 depth-unit choice is read against the Stage 1 run with no answers and applied before the later answers (P13j prompt, approved by the owner by sending it, 19 Nov 2026). Prefix strips are applied with the mappings, before pass choices (P15 prompt, approved by the owner by sending it, 4 Dec 2026). |
 
 ## 18. Added 18 November 2026 (owner)
 
@@ -272,7 +272,13 @@ narrow to hold it. A reviewer should weight scepticism accordingly.
 |---|---|---|---|
 | D102 | Staleness is a stamp of what a stage result was built from: the answers it used, the rule and table versions in force, and the upstream results. Unchanged answers stay current. Only a changed answer is stale. A rules or table version change makes results and answers built on the old version stale, and the cause names the table and both versions. An answer that removed its own question stays applied. Until P28, any stale Stage 0–10 result or answer blocks export. Dispositions are not given a stale state, and decision history is not rewritten. | AC | NEW — owner AC, 23 Oct 2026 and 29 Oct 2026. |
 
-*(Register ends at D102. See the Count section below for verified tallies. The
+## 21. Added 4 December 2026 (P15)
+
+| ID | Decision | Source | Status |
+|---|---|---|---|
+| D103 | Batch decisions (UXC4, D35, D82). A recognised vendor prefix is stripped only by one reviewed decision on that file's prefix group. The review lists every member, what each would become, the curves not affected, and the members the user leaves out, and the decision applies to this file only. A curve identified by stripping keeps the evidence tier of the table entry it matched, and its trace names the prefix and the decision. Open notices of one kind in one file can be acknowledged together, as one batch of per-item records sharing a batch id, and the user can leave any out. Notices about curves that removing a prefix would identify are left out until that prefix is decided. No batch applies to another well. The session file schema is 3. It adds a decision's batch id and the curves a prefix decision left out, and schema 2 files still load. | AC | NEW — owner AC, 4 Dec 2026. |
+
+*(Register ends at D103. See the Count section below for verified tallies. The
 "44 decisions" figure in the four-pass review was an estimate stated as a count
 and is wrong.)*
 
@@ -284,7 +290,7 @@ Verified by parsing this document, not estimated.
 
 | | Count |
 |---|---|
-| **Total register entries** | **102** (D1–D102, continuous, plus struck D20a) |
+| **Total register entries** | **103** (D1–D103, continuous, plus struck D20a) |
 | Decisions made during the project week | 82 |
 | Added by the internal four-pass review | 2 (D41, D42) |
 | Added by external review | 4 (D85–D88) |
@@ -295,7 +301,7 @@ Verified by parsing this document, not estimated.
 | Source | Count |
 |---|---|
 | DESIGN — Claude's proposals, unchallenged | 58 |
-| AC — project owner | 30 |
+| AC — project owner | 31 |
 | DAD — domain expert | 7 |
 | REVIEW — external review | 4 |
 | REPO — verified in code | 3 |
@@ -306,7 +312,7 @@ Verified by parsing this document, not estimated.
 |---|---|
 | — not flagged | 55 |
 | REVISE | 14 |
-| NEW | 20 |
+| NEW | 21 |
 | RESOLVED | 7 |
 | OPEN | 2 |
 | PARTIAL | 3 |
@@ -316,7 +322,7 @@ Verified by parsing this document, not estimated.
 
 Counts parsed from the table rows, not tallied by hand. All three CONFLICT rows
 from revision 1 are now RESOLVED, plus D8. D12 Part Two is RESOLVED (CLOSED 23 Sept).
-D13 and D67 are RESOLVED from the domain-expert follow-up (16 Sept). D89 is NEW. D90 is NEW. D91 is NEW. D92 is NEW. D93 is NEW. D94 is NEW. D95 is NEW. D96 is NEW. D97 is NEW. D98 is NEW. D99 is NEW. D100 is NEW. D101 is NEW. D102 is NEW.
+D13 and D67 are RESOLVED from the domain-expert follow-up (16 Sept). D89 is NEW. D90 is NEW. D91 is NEW. D92 is NEW. D93 is NEW. D94 is NEW. D95 is NEW. D96 is NEW. D97 is NEW. D98 is NEW. D99 is NEW. D100 is NEW. D101 is NEW. D102 is NEW. D103 is NEW.
 D20a is struck and excluded from these counts.
 
 ### Findings

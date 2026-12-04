@@ -27,6 +27,7 @@ from polish.model.states import BlockType, IssueDisposition, UserAction, permitt
 from polish.tables.loader import load_shipped_tables
 from polish.model.words import words
 from polish_ui import wording
+from polish_ui.batch_review import BatchReview
 from polish_ui.evidence_text import render_evidence
 
 # The family box starts here for every finding and every well. Record is
@@ -56,6 +57,9 @@ def usable_actions(finding: FindingRecord) -> tuple[tuple[UserAction, ...], tupl
     for action in wording.ACTION_ORDER:
         if action not in permitted:
             continue
+        if action is UserAction.CHOOSE_OPTION and finding.check == "prefix_group":
+            notes.append(wording.CHOOSE_THROUGH_BATCH)
+            continue
         if action is UserAction.CHOOSE_OPTION and not listed_options(finding):
             notes.append(wording.NO_OPTIONS)
             continue
@@ -70,6 +74,8 @@ class QueuePanel(QtWidgets.QWidget):
     """The queue list, the item detail, and the inline action form."""
 
     decision_requested = QtCore.Signal(object, object, dict)
+    batch_requested = QtCore.Signal()
+    batch_commit_requested = QtCore.Signal(object, object, str)
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
@@ -132,7 +138,16 @@ class QueuePanel(QtWidgets.QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(QtWidgets.QLabel("Findings"))
         layout.addWidget(self.tree, 2)
+        self.batch_button = QtWidgets.QPushButton(wording.BATCH_BUTTON)
+        self.batch_button.clicked.connect(self.batch_requested.emit)
+        self.batch_button.hide()
+        self.review = BatchReview()
+        self.review.hide()
+        self.review.cancelled.connect(self.close_review)
+        self.review.commit_requested.connect(self.batch_commit_requested.emit)
         layout.addWidget(self.detail, 3)
+        layout.addWidget(self.batch_button)
+        layout.addWidget(self.review, 3)
         layout.addWidget(self.form)
         layout.addWidget(self.message)
         pending_row = QtWidgets.QWidget()
@@ -157,6 +172,7 @@ class QueuePanel(QtWidgets.QWidget):
         reason fields are cleared for the new file (P18.6).
         """
 
+        self.review.hide()
         self._session = session
         self._mnemonics = {curve.ref.column_index: curve.original_mnemonic for curve in curves}
         self._stale_stages = frozenset()
@@ -387,6 +403,65 @@ class QueuePanel(QtWidgets.QWidget):
         if not enabled:
             self.message.setText(reason)
 
+    def has_batch(self, finding: FindingRecord) -> bool:
+        """True when this listed item can open a batch review. D103, UXC4.
+
+        A prefix group opens the strip review. Any other item opens the
+        acknowledgement review when the list holds at least two open notices
+        of the same check and block type, and acknowledge is permitted.
+        """
+
+        if self._session is None:
+            return False
+        if finding.check == "prefix_group":
+            return True
+        if UserAction.ACKNOWLEDGE not in permitted_actions(finding.block_type):
+            return False
+        return self._open_like(finding) >= 2
+
+    def show_review(self, proposal: object, *, stale: bool) -> None:
+        """Show the review in place of the detail and the action form. D103, UXC4."""
+
+        from polish.decisions.batch import BatchProposal
+
+        if not isinstance(proposal, BatchProposal):
+            raise TypeError("proposal must be a BatchProposal.")
+        self.detail.hide()
+        self.batch_button.hide()
+        self.form.hide()
+        self.review.show_proposal(proposal, stale=stale)
+        self.review.show()
+
+    def close_review(self) -> None:
+        """Close the review without recording and restore the item. D103, UXC4."""
+
+        if not self.review.isVisible():
+            return
+        self.review.hide()
+        self._show_current(self.tree.currentItem(), None)
+
+    def review_is_open(self) -> bool:
+        """True while the batch review is on screen."""
+
+        return self.review.isVisible()
+
+    def _open_like(self, finding: FindingRecord) -> int:
+        terminal = {
+            IssueDisposition.RESOLVED,
+            IssueDisposition.ACCEPTED,
+            IssueDisposition.DEFERRED,
+            IssueDisposition.DECLINED_BY_POLISH,
+        }
+        count = 0
+        for child in self._finding_items():
+            other, state = child.data(0, _FINDING_ROLE)
+            if other.check != finding.check or other.block_type is not finding.block_type:
+                continue
+            if state in terminal:
+                continue
+            count += 1
+        return count
+
     def _current(self) -> tuple[FindingRecord, IssueDisposition] | None:
         item = self.tree.currentItem()
         if item is None:
@@ -394,6 +469,8 @@ class QueuePanel(QtWidgets.QWidget):
         return item.data(0, _FINDING_ROLE)
 
     def _show_current(self, _now: object, _before: object) -> None:
+        if self.review.isVisible():
+            self.review.hide()
         selected = self._current()
         self.action_box.blockSignals(True)
         self.action_box.clear()
@@ -402,13 +479,19 @@ class QueuePanel(QtWidgets.QWidget):
         self._reset_choices()
         if selected is None:
             self.detail.setHtml("<p>Select a finding.</p>")
+            self.detail.show()
             self.form.setVisible(False)
+            self.batch_button.hide()
             return
         finding, state = selected
         offered, notes = usable_actions(finding)
         if self._session is None:
             offered, notes = (), ("No session is open for this file, so no decision can be recorded.",)
         may_do: list[str] = [words(action) for action in offered] + list(notes)
+        if finding.check == "prefix_group":
+            prefix = finding.evidence.as_dict().get("prefix")
+            if isinstance(prefix, str) and prefix.strip() != "":
+                may_do.append(wording.strip_batch_line(prefix))
         if not permitted_actions(finding.block_type):
             may_do = [wording.VIEW_ONLY]
         evidence = render_evidence(finding.evidence.fields, self._mnemonics)
@@ -417,6 +500,7 @@ class QueuePanel(QtWidgets.QWidget):
             f"{words(action)} → {words(wording.ACTION_RESULT[action])}" for action in offered
         )
         meaning = wording.block_sentence(finding.block_type, wording.STAGE_NAMES[finding.stage])
+        self.detail.show()
         self.detail.setHtml(
             "<p><b>WHAT POLISH OBSERVED</b><br>"
             f"{html.escape(finding.message)}{evidence_html}</p>"
@@ -432,6 +516,7 @@ class QueuePanel(QtWidgets.QWidget):
         codes = [finding.block_type.value, state.value]
         codes.extend(action.value for action in offered)
         self.detail.setToolTip(" ".join(codes))
+        self.batch_button.setVisible(self.has_batch(finding))
         self.form.setVisible(bool(offered))
         if not offered:
             return

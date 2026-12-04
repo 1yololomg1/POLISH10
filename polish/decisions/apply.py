@@ -14,6 +14,8 @@ null_choices
     THIS_ITEM NULL choices Stage 0 takes as an input.
 pass_choices
     Pass choices Stage 2 takes as an input, this well or all wells.
+prefix_choices
+    Prefix strips Stage 2 takes as an input. commit_batch records them.
 listed_options
     The options a finding already lists.
 current_decisions
@@ -39,6 +41,7 @@ from polish.model.depth_unit_choice import DepthUnitChoice
 from polish.model.mapping import ExplicitMapping, roles_stated_by_family
 from polish.model.null_choice import NullChoice
 from polish.model.pass_choice import PassChoice
+from polish.model.prefix_choice import PrefixChoice
 from polish.model.unit_choice import UnitChoice
 from polish.decisions.versions import versions_in_force
 from polish.model.findings import DecisionActor, DecisionRecord, DecisionScope, FindingRecord, evidence_digest
@@ -73,7 +76,8 @@ _REASON_REQUIRED = frozenset(
 _RESOLVED = frozenset(
     {UserAction.CHOOSE_OPTION, UserAction.REJECT_PROPOSAL, UserAction.MAP_EXPLICITLY}
 )
-# P15 names. A single decision does not use them.
+# commit_batch is the only way DETECTED_GROUP and ALL_MATCHING_IN_FILE are
+# recorded. SELECTED_ITEMS stays refused. apply_decision refuses all three.
 _LATER_SCOPES = frozenset(
     {
         DecisionScope.SELECTED_ITEMS,
@@ -413,6 +417,70 @@ def pass_choices(session: object) -> tuple[PassChoice, ...]:
     return tuple(built)
 
 
+def prefix_choices(session: object) -> tuple[PrefixChoice, ...]:
+    """Prefix strips for a later Stage 2 call. D103, UXC4.
+
+    A choice in force qualifies when it is CHOOSE_OPTION, scope
+    DETECTED_GROUP, actor USER, on a Stage 2 ``prefix_group`` finding of
+    block type AMBIGUOUS_INTERPRETATION, and the option is one the finding
+    lists. A held session contributes none. Two in-force choices for one
+    prefix are refused.
+
+    Parameters
+    ----------
+    session:
+        A Session. Typed as object here so this module can import Session
+        without a cycle; the attribute check is the guard.
+
+    Returns
+    -------
+    tuple[PrefixChoice, ...]
+        One choice per prefix, in decision order.
+
+    Raises
+    ------
+    ValueError
+        The chosen option is not one the finding lists, or two choices in
+        force name one prefix.
+    """
+
+    from polish.decisions.session import Session
+
+    if not isinstance(session, Session):
+        raise TypeError("session must be a Session")
+    if session.hold:
+        return ()
+    by_id = {finding.id: finding for finding in session.findings}
+    built: list[PrefixChoice] = []
+    seen: set[str] = set()
+    for decision in current_decisions(session.decisions, session.held_ids).values():
+        if decision.action is not UserAction.CHOOSE_OPTION or decision.scope is not DecisionScope.DETECTED_GROUP:
+            continue
+        if decision.actor is not DecisionActor.USER:
+            continue
+        finding = by_id.get(decision.finding_id)
+        if finding is None or finding.stage != 2 or finding.check != "prefix_group":
+            continue
+        if finding.block_type is not BlockType.AMBIGUOUS_INTERPRETATION:
+            continue
+        options = listed_options(finding)
+        option = decision.chosen_option
+        if not isinstance(option, str) or option not in options:
+            shown = ", ".join(options) if options else "none"
+            raise ValueError(
+                f"Decision {decision.decision_id} chooses {option!r}, "
+                f"which is not an option this finding lists ({shown})."
+            )
+        prefix = finding.evidence.as_dict().get("prefix")
+        if not isinstance(prefix, str) or prefix.strip() == "":
+            continue
+        if prefix in seen:
+            raise ValueError(f"Two prefix choices name {prefix}.")
+        seen.add(prefix)
+        built.append(PrefixChoice(prefix, tuple(CurveRef.parse(text) for text in decision.excluded), decision.decision_id))
+    return tuple(built)
+
+
 def apply_decision(
     session: object,
     finding: FindingRecord,
@@ -504,6 +572,8 @@ def apply_decision(
             f"{action.value} is not permitted for {finding.block_type.value}. "
             f"Permitted: {', '.join(sorted(item.value for item in allowed)) or 'none'}."
         )
+    if finding.check == "prefix_group" and action is UserAction.CHOOSE_OPTION:
+        raise ValueError("A prefix strip is recorded through the batch review.")
     if action in _REASON_REQUIRED and reason.strip() == "":
         raise ValueError(f"{action.value} requires a reason.")
     _check_scope(finding, action, scope)

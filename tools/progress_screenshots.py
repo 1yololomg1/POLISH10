@@ -19,8 +19,9 @@ Usage
 -----
 python tools/progress_screenshots.py PROMPT --shot NAME PATH FINDING
 
-FINDING is "-" when the shot should not select a finding. Repeat --shot
-for each picture. Example:
+FINDING is "-" when the shot should not select a finding. CHECK@n selects
+the n-th finding with that check, in display order. A plain CHECK must match
+exactly one. Repeat --shot for each picture. Example:
 
 python tools/progress_screenshots.py P13k --shot 159 tests/fixtures/159-19A_LFP.las - --shot null_question C:\\temp\\null.las null_undeclared
 """
@@ -96,6 +97,32 @@ def _parse(argv: list[str]) -> tuple[str, tuple[Shot, ...]]:
     return args.prompt, shots
 
 
+def _select_match(findings: list, spec: str):
+    """The finding ``spec`` names. CHECK@n is the n-th match, in display order.
+
+    A plain CHECK must match exactly one finding. ``None`` means the spec
+    named nothing. A CHECK that matches several findings raises.
+    """
+
+    check, mark, index_text = spec.rpartition("@")
+    if mark != "@":
+        check = spec
+        index = None
+    else:
+        if not index_text.isdecimal() or int(index_text) < 1:
+            raise RuntimeError(f"{spec} is not CHECK or CHECK@n.")
+        index = int(index_text)
+    matches = [item for item in findings if item.check == check]
+    if index is None:
+        if len(matches) != 1:
+            shown = sorted({item.check for item in findings})
+            raise RuntimeError(f"{spec} matched {len(matches)} findings. Shown: {shown}.")
+        return matches[0]
+    if index > len(matches):
+        raise RuntimeError(f"{spec} asks for match {index} of {len(matches)}.")
+    return matches[index - 1]
+
+
 def grab(prompt: str, shots: tuple[Shot, ...], output_dir: Path = _OUTPUT) -> None:
     """Open each shot and write one PNG. Refuses the offscreen platform.
 
@@ -130,13 +157,11 @@ def grab(prompt: str, shots: tuple[Shot, ...], output_dir: Path = _OUTPUT) -> No
             window.open_path(copy)
             application.processEvents()
             if shot.finding != "-":
-                matches = [item for item in window.queue.findings_shown() if item.check == shot.finding]
-                if len(matches) != 1:
+                chosen = _select_match(window.queue.findings_shown(), shot.finding)
+                if chosen is None:
                     shown = sorted({item.check for item in window.queue.findings_shown()})
-                    raise RuntimeError(
-                        f"{shot.name}: {shot.finding} matched {len(matches)} findings. Shown: {shown}."
-                    )
-                if not window.queue.select_finding(matches[0].id):
+                    raise RuntimeError(f"{shot.name}: {shot.finding} matched no finding. Shown: {shown}.")
+                if not window.queue.select_finding(chosen.id):
                     raise RuntimeError(f"{shot.name}: {shot.finding} could not be selected.")
                 application.processEvents()
             if shot.keys:

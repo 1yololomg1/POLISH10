@@ -2,9 +2,9 @@
 
 The interface keeps no decision state of its own. A decision goes through
 polish.decisions and is saved beside the well (D47). The well is run again
-when the user asks (Re-run), not after every decision. Only this-well
-decisions (THIS_ITEM) are recorded here. "All wells" needs the scope preview
-of UXC4, which is not built.
+when the user asks (Re-run), not after every decision. This-well decisions
+are recorded here, and batches for this file go through the review (D103,
+UXC4). No batch applies to another well.
 
 Staleness is read here and nowhere else in the interface (D102, UXC3).
 ``stamp_load`` stamps a finished run. ``out_of_date`` compares that stamp
@@ -25,6 +25,8 @@ from polish.decisions import (
     choose_changed_file,
     save_session,
 )
+from polish.decisions.batch import BatchProposal, commit_batch, propose_acknowledgement, propose_prefix_strip
+from polish.model.dataset import Curve
 from polish.deps import StampedRun, freshness, impact_summary, stale_stage_numbers, stamp_run
 from polish.model.findings import FindingRecord
 from polish.model.states import UserAction
@@ -39,7 +41,10 @@ __all__ = [
     "finished_stage_lines",
     "load_well",
     "out_of_date",
+    "record_batch",
     "record_decision",
+    "review_acknowledgement",
+    "review_prefix_strip",
     "stamp_load",
 ]
 
@@ -169,6 +174,40 @@ def record_decision(
         role=role,
         app_data=app_data,
     )
+    return RecordedDecision(save_session(updated), updated)
+
+
+def review_prefix_strip(session: Session, finding: FindingRecord, curves: tuple[Curve, ...]) -> BatchProposal:
+    """The strip preview for one prefix group. Writes nothing. D103, UXC4."""
+
+    return propose_prefix_strip(session, finding, curves)
+
+
+def review_acknowledgement(session: Session, finding: FindingRecord, curves: tuple[Curve, ...]) -> BatchProposal:
+    """The acknowledgement preview for like open notices. Writes nothing. D103, UXC4."""
+
+    return propose_acknowledgement(session, finding, curves)
+
+
+def record_batch(
+    session: Session,
+    proposal: BatchProposal,
+    excluded: frozenset[str],
+    reason: str,
+) -> RecordedDecision:
+    """Record one this-file batch and save the session beside the well. D47, D103.
+
+    A batch writes nothing to app-data. The session file is the only write.
+
+    Returns
+    -------
+    RecordedDecision
+        The session file that was written, and the session that was written to it.
+    """
+
+    updated = commit_batch(session, proposal, excluded=excluded, reason=reason)
+    if not isinstance(updated, Session):
+        raise TypeError("commit_batch must return a Session.")
     return RecordedDecision(save_session(updated), updated)
 
 

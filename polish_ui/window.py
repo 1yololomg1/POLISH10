@@ -14,8 +14,9 @@ provenance states is invented here: a track is a plain line with gaps where
 samples are absent (C7.4), and the hover readout states the sample status in
 words (D100). The code stays on the tooltip. Keys come from polish_ui.keymap.
 Recording saves the decision and does not run the well; Re-run runs it once.
-After a record, the rail, the findings and the impact summary show what is
-out of date (D102, UXC3). Re-run and opening a file clear those marks.
+After a record, the rail, the findings, the depth view and the impact summary
+show what is out of date (D102, D103, UXC3). Re-run and opening a file clear
+those marks. After a record, focus returns to the findings list.
 """
 
 from __future__ import annotations
@@ -40,7 +41,10 @@ from polish_ui.loading import (
     finished_stage_lines,
     load_well,
     out_of_date,
+    record_batch,
     record_decision,
+    review_acknowledgement,
+    review_prefix_strip,
     stamp_load,
 )
 from polish_ui.queue_panel import QueuePanel, usable_actions
@@ -139,6 +143,13 @@ _COLUMNS = (
     "Canonical unit",
     "Validation",
 )
+# Columns whose stage, when stale, is marked in the header and the cells. D103.
+_STAGE_COLUMNS = {
+    0: (2, 3),
+    2: (4, 5, 6),
+    3: (7, 8, 9),
+    4: (10,),
+}
 
 
 class LoadWorker(QtCore.QThread):
@@ -290,6 +301,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._saved: Session | None = None
         self._stamp = None
         self._recorded_since_run = 0
+        self._view_stale: frozenset[int] = frozenset()
+        self._depth_plain = ""
         self._queued_path: Path | None = None
         self._epoch = 0
         self._loading = False
@@ -335,6 +348,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tracks_note = QtWidgets.QLabel(_NO_TRACKS, self.tracks)
         self.tracks_note.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
         self.tracks_note.hide()
+        self.tracks_stale = QtWidgets.QLabel(wording.TRACKS_OUT_OF_DATE, self.tracks)
+        self.tracks_stale.setWordWrap(True)
+        self.tracks_stale.hide()
         self.tracks.installEventFilter(self)
         self.readout = QtWidgets.QLabel(_READOUT_DEFAULT)
         self.readout.setFixedHeight(40)
@@ -344,6 +360,9 @@ class MainWindow(QtWidgets.QMainWindow):
 
         self.queue = QueuePanel()
         self.queue.decision_requested.connect(self._record)
+        self.queue.batch_requested.connect(self._open_batch)
+        self.queue.batch_commit_requested.connect(self._commit_batch)
+        self.queue.review.cancelled.connect(self.queue.tree.setFocus)
         self.queue.rerun_button.clicked.connect(self.rerun)
         self.queue.rerun_button.setEnabled(False)
         self.queue_region = QtWidgets.QWidget()
@@ -400,6 +419,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
         if watched is self.tracks and event.type() == QtCore.QEvent.Type.Resize:
             self.tracks_note.setGeometry(self.tracks.rect())
+            self._place_tracks_stale()
         return super().eventFilter(watched, event)
 
     def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
@@ -505,6 +525,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self._loading = True
         self._stamp = None
         self._recorded_since_run = 0
+        self._view_stale = frozenset()
+        self._depth_plain = "Depth axis: not run."
+        self.tracks_stale.hide()
         self.queue.set_pending_count(0)
         self._set_rerun_enabled(False)
         self._stage_lines = {}
@@ -528,6 +551,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._loading = False
         self._saved = None
         self._recorded_since_run = 0
+        self._view_stale = frozenset()
         self.queue.set_pending_count(0)
         self._set_rerun_enabled(True)
         self._result = result
@@ -548,6 +572,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self._stamp = None
             self.queue.set_items((), None, curves)
         self._draw_tracks()
+        self._paint_view()
         self.queue.tree.setFocus()
         self.statusBar().clearMessage()
 
@@ -684,7 +709,8 @@ class MainWindow(QtWidgets.QMainWindow):
     def _show_depth(self, result: LoadResult) -> None:
         depth = None if result.run is None else result.run.depth
         if depth is None:
-            self.depth_summary.setText("Depth axis: not run.")
+            self._depth_plain = "Depth axis: not run."
+            self.depth_summary.setText(self._depth_plain)
             self.depth_summary.setToolTip("")
             return
         direction = "Direction not set." if depth.direction is None else f"{words(depth.direction)}."
@@ -696,12 +722,13 @@ class MainWindow(QtWidgets.QMainWindow):
         if depth.regularity is not None:
             codes.append(depth.regularity.value)
         self.depth_summary.setToolTip(" ".join(codes))
-        self.depth_summary.setText(
+        self._depth_plain = (
             f"Depth axis: {words(depth.status)}. {direction} {regularity} Depth unit {unit}.\n"
             f"Declared step {_quantity(depth.declared_step)}. Observed step {_quantity(depth.observed_step)}. "
             f"Corrected step {_quantity(depth.corrected_step)}. Displacement {_quantity(depth.displacement)}.\n"
             f"Recorded STRT {_quantity(depth.recorded_strt)}. Recorded STOP {_quantity(depth.recorded_stop)}."
         )
+        self.depth_summary.setText(self._depth_plain)
 
     def _show_curves(self, result: LoadResult) -> None:
         self.table.blockSignals(True)
@@ -939,6 +966,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.statusBar().showMessage(saved)
         if problem is not None:
             self.queue.show_message(problem)
+        self.queue.tree.setFocus()
 
     def _show_freshness(self) -> str | None:
         """Mark what the saved session made stale, or say the check failed. D102, UXC3.
@@ -949,6 +977,8 @@ class MainWindow(QtWidgets.QMainWindow):
         """
 
         if self._stamp is None or self._saved is None or self._result is None or self._result.run is None:
+            self._view_stale = frozenset()
+            self._paint_view()
             self.queue.clear_out_of_date()
             self.queue.set_pending_count(self._recorded_since_run)
             return None
@@ -959,11 +989,15 @@ class MainWindow(QtWidgets.QMainWindow):
         try:
             report = out_of_date(self._stamp, self._saved, recorded_ids)
         except ValueError as exc:
+            self._view_stale = frozenset()
+            self._paint_view()
             self.queue.clear_out_of_date()
             self._show_rail(self._statuses(self._result))
             self.queue.set_pending_count(self._recorded_since_run)
             return f"Could not check what is out of date. {exc}"
         if not report.stale_stages:
+            self._view_stale = frozenset()
+            self._paint_view()
             self.queue.clear_out_of_date()
             self._show_rail(self._statuses(self._result))
             self.queue.set_pending_count(self._recorded_since_run)
@@ -974,6 +1008,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._show_rail(statuses)
         self.queue.mark_out_of_date(report.stale_stages, report.causes)
         self.queue.show_impact("\n".join(_impact_lines(report)))
+        self._view_stale = frozenset(report.stale_stages)
+        self._paint_view()
         return None
 
     def rerun(self) -> None:
@@ -1025,6 +1061,10 @@ class MainWindow(QtWidgets.QMainWindow):
             self._keymap_overlay.hide()
             return
         if token == "Esc":
+            if self.queue.review_is_open():
+                self.queue.close_review()
+                self.queue.tree.setFocus()
+                return
             if self.queue.form.isVisible():
                 self._run_binding(binding, token)
             return
@@ -1070,6 +1110,9 @@ class MainWindow(QtWidgets.QMainWindow):
         if token == "A":
             self._acknowledge()
             return
+        if token == "B":
+            self._open_batch()
+            return
         if token in {"1", "2", "3", "4", "5", "6", "7", "8", "9"}:
             self._choose_numbered_option(int(token))
             return
@@ -1100,6 +1143,115 @@ class MainWindow(QtWidgets.QMainWindow):
         if token == "Esc":
             self.queue.close_form()
             self.queue.tree.setFocus()
+
+    def _open_batch(self) -> None:
+        """Open the batch review for the selected item. D103, UXC4."""
+
+        finding = self.queue.selected_finding()
+        if finding is None:
+            self.statusBar().showMessage("Select a finding first.")
+            return
+        if not self.queue.has_batch(finding):
+            self.statusBar().showMessage(wording.NO_BATCH)
+            return
+        if self._loading or self._result is None:
+            self.statusBar().showMessage(_LOAD_REASON)
+            return
+        session = self._saved
+        if session is None:
+            if self._result.run is None:
+                self.statusBar().showMessage(_LOAD_REASON)
+                return
+            session = self._result.run.session_load.session
+        curves = self._loaded_curves(self._result)
+        try:
+            if finding.check == "prefix_group":
+                proposal = review_prefix_strip(session, finding, curves)
+            else:
+                proposal = review_acknowledgement(session, finding, curves)
+        except ValueError as exc:
+            self.statusBar().showMessage(str(exc))
+            return
+        ids = set(proposal.finding_ids)
+        ids.update(member.finding_id for member in proposal.members)
+        stages = {item.stage for item in session.findings if item.id in ids}
+        self.queue.show_review(proposal, stale=bool(stages & self._view_stale))
+
+    def _commit_batch(self, proposal: object, excluded: object, reason: object) -> None:
+        """Record the open review and do what one record does, for every record written. D103."""
+
+        if self._loading:
+            self.statusBar().showMessage(_LOAD_REASON)
+            return
+        session = self._saved
+        if session is None:
+            if self._result is None or self._result.run is None:
+                self.statusBar().showMessage(_LOAD_REASON)
+                return
+            session = self._result.run.session_load.session
+        finding = self.queue.selected_finding()
+        before = len(session.decisions)
+        try:
+            recorded = record_batch(session, proposal, excluded, reason if isinstance(reason, str) else "")
+        except SessionNotWritten as exc:
+            self.queue.review.message.setText(exc.finding.message)
+            return
+        except (TypeError, ValueError) as exc:
+            self.queue.review.message.setText(f"Not recorded. {exc}")
+            return
+        written = len(recorded.session.decisions) - before
+        self.queue.close_review()
+        self._saved = recorded.session
+        self._recorded_since_run += written
+        problem = self._show_freshness()
+        self.queue.relabel(recorded.session)
+        saved = f"Recorded for this well and saved to {recorded.path}."
+        nxt = None if finding is None else self.queue.next_open_id(finding.id)
+        if nxt is None:
+            self.queue._show_current(self.queue.tree.currentItem(), None)
+            self.statusBar().showMessage(f"{saved} No open findings after this one.")
+        else:
+            self.queue.select_finding(nxt)
+            self.statusBar().showMessage(saved)
+        if problem is not None:
+            self.queue.show_message(problem)
+        self.queue.tree.setFocus()
+
+    def _paint_view(self) -> None:
+        """Mark the depth summary, curve columns and tracks from the last freshness check. D103, UXC3."""
+
+        stale = self._view_stale
+        font = self.depth_summary.font()
+        font.setItalic(1 in stale)
+        self.depth_summary.setFont(font)
+        prefix = wording.DEPTH_OUT_OF_DATE if 1 in stale and self._depth_plain else ""
+        self.depth_summary.setText(prefix + self._depth_plain)
+        marked = {index for stage, columns in _STAGE_COLUMNS.items() if stage in stale for index in columns}
+        labels = [
+            name + wording.HEADER_OUT_OF_DATE if index in marked else name for index, name in enumerate(_COLUMNS)
+        ]
+        self.table.setHorizontalHeaderLabels(labels)
+        italic = self.table.font()
+        italic.setItalic(True)
+        plain = self.table.font()
+        plain.setItalic(False)
+        for row in range(self.table.rowCount()):
+            for column in range(self.table.columnCount()):
+                item = self.table.item(row, column)
+                if item is None:
+                    continue
+                item.setFont(italic if column in marked else plain)
+        self.tracks_stale.setVisible(0 in stale)
+        if 0 in stale:
+            self._place_tracks_stale()
+
+    def _place_tracks_stale(self) -> None:
+        """Keep the out-of-date line at the top of the tracks area. D103."""
+
+        self.tracks_stale.adjustSize()
+        width = max(self.tracks.width() - 16, 1)
+        self.tracks_stale.setGeometry(8, 4, width, max(self.tracks_stale.sizeHint().height(), 24))
+        self.tracks_stale.raise_()
 
     def _acknowledge(self) -> None:
         finding = self.queue.selected_finding()

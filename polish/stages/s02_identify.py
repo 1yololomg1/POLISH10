@@ -1,7 +1,7 @@
 """Stage 2: identify each curve. It does not rewrite samples.
 
 Implements D31, D32 (with F2), D33, D34, D35, D36, D37, D38, D39, D40, D41,
-D42, D91, D94, D96, C3, UXC1, UXC4, and UXC9.
+D42, D91, D94, D96, D103, C3, UXC1, UXC4, and UXC9.
 
 Structure
 ---------
@@ -19,8 +19,9 @@ registered_stage
     The same identification behind the stage runner.
 
 Matching, in order: exact whole token; a recognised qualifier split; a
-vendor-prefix proposal that is not applied; a similarity suggestion that is
-not applied. Pattern fallback, unit scoring, and the legacy confidence
+vendor prefix stripped only by a reviewed decision for this file (D103),
+and otherwise recorded as a proposal that is not applied; a similarity
+suggestion that is not applied. Pattern fallback, unit scoring, and the legacy confidence
 formula are not used.
 
 Similarity is copied from core/curve_identification.py
@@ -39,6 +40,7 @@ from pathlib import Path
 
 from polish.model.mapping import ExplicitMapping, roles_stated_by_family
 from polish.model.pass_choice import PassChoice
+from polish.model.prefix_choice import PrefixChoice
 from polish.model.findings import DecisionScope, Evidence, FindingRecord, finding_key
 from polish.model.ids import CurveRef
 from polish.model.states import (
@@ -227,9 +229,10 @@ class TraceStep:
 
 @dataclass(frozen=True)
 class HypotheticalMatch:
-    """The match a recognised prefix would produce if it were stripped. D35.
+    """The match a recognised prefix produces when it is stripped. D35, D103.
 
-    This match is not applied. P15 is the batch decision that could apply it.
+    Stage 2 applies it only when the caller passes a reviewed prefix choice
+    for this file. Otherwise it stays on the proposal and is not the identification.
     """
 
     mnemonic: str | None
@@ -321,23 +324,52 @@ class DefaultPass:
 
 
 @dataclass(frozen=True)
+class PrefixStrip:
+    """A prefix choice this call applied. D103, UXC4.
+
+    ``identified`` are the curves whose identification is the stripped match.
+    ``excluded`` are the curves the decision left out. A member with no family,
+    and an explicitly mapped member, are in neither list.
+    """
+
+    prefix: str
+    decision_id: str
+    identified: tuple[CurveRef, ...]
+    excluded: tuple[CurveRef, ...]
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.prefix, str) or self.prefix.strip() == "":
+            raise ValueError("A prefix strip requires a prefix.")
+        if not isinstance(self.decision_id, str) or self.decision_id.strip() == "":
+            raise ValueError("A prefix strip requires a decision id.")
+        if type(self.identified) is not tuple or any(not isinstance(item, CurveRef) for item in self.identified):
+            raise TypeError("identified must be a tuple of CurveRef.")
+        if type(self.excluded) is not tuple or any(not isinstance(item, CurveRef) for item in self.excluded):
+            raise TypeError("excluded must be a tuple of CurveRef.")
+
+
+@dataclass(frozen=True)
 class IdentificationResult:
     """What Stage 2 records. Source arrays are not in this result. C5, D17, D94.
 
-    ``default_passes`` is empty when no pass choice applies. Nothing downstream
-    reads it yet.
+    ``default_passes`` is empty when no pass choice applies. ``prefix_strips``
+    is empty when no prefix choice applies. Nothing downstream reads
+    ``default_passes`` yet.
     """
 
     status: StageStatus
     findings: tuple[FindingRecord, ...]
     curves: tuple[CurveIdentification, ...]
     default_passes: tuple[DefaultPass, ...] = ()
+    prefix_strips: tuple[PrefixStrip, ...] = ()
 
     def __post_init__(self) -> None:
         if type(self.default_passes) is not tuple or any(
             not isinstance(item, DefaultPass) for item in self.default_passes
         ):
             raise TypeError("default_passes must be a tuple of DefaultPass")
+        if type(self.prefix_strips) is not tuple or any(not isinstance(item, PrefixStrip) for item in self.prefix_strips):
+            raise TypeError("prefix_strips must be a tuple of PrefixStrip")
 
 
 @dataclass(frozen=True)
@@ -691,12 +723,52 @@ def _identify_curve(
     )
 
 
+def _stripped(ident: CurveIdentification, choice: PrefixChoice | None) -> CurveIdentification:
+    """Apply a reviewed strip. The mnemonic stays as written. D103, D35.
+
+    An excluded member, a member whose match has no family, and a member that
+    already carries a decision (an explicit mapping) stay as identified.
+    """
+
+    proposal = ident.prefix_proposal
+    if choice is None or proposal is None or proposal.prefix != choice.prefix:
+        return ident
+    if ident.decision_id is not None or ident.curve in choice.excluded:
+        return ident
+    match = proposal.match
+    if match.family_id is None:
+        return ident
+    steps = [TraceStep("vendor_prefixes", proposal.prefix, "prefix_stripped", True)]
+    for qualifier in match.qualifiers:
+        steps.append(TraceStep("qualifier_tokens", qualifier.token, "qualifier_split", True))
+    table = "local_mnemonics" if match.tier is EvidenceTier.USER_DEFINED else "shipped_mnemonics"
+    if match.mnemonic is not None:
+        steps.append(TraceStep(table, match.mnemonic, "prefix_stripped", True))
+    label = USER_MAPPED_LABEL if match.tier is EvidenceTier.USER_DEFINED else None
+    return CurveIdentification(
+        curve=ident.curve,
+        mnemonic=ident.mnemonic,
+        family_id=match.family_id,
+        qualifiers=match.qualifiers,
+        role=match.role,
+        evidence_tier=match.tier,
+        processing_eligibility=processing_eligibility_for(match.tier, match.family_id, match.role),
+        suggestions=(),
+        trace=tuple(steps),
+        label=label,
+        user_label=None,
+        prefix_proposal=proposal,
+        decision_id=choice.decision_id,
+    )
+
+
 _STAGE2_CHECKS: tuple[tuple[str, BlockType], ...] = (
     ("mnemonic_left_unchanged", BlockType.INFORMATIONAL),
     ("user_mapped_no_family", BlockType.RULE_DEPENDENT_WARNING),
     ("mnemonic_unrecognised", BlockType.RULE_DEPENDENT_WARNING),
     ("mnemonic_duplicated", BlockType.INFORMATIONAL),
     ("pass_choice_not_applied", BlockType.INFORMATIONAL),
+    ("prefix_choice_not_applied", BlockType.INFORMATIONAL),
     ("pass_default", BlockType.AMBIGUOUS_INTERPRETATION),
     ("prefix_group", BlockType.AMBIGUOUS_INTERPRETATION),
     ("local_shipped_clash", BlockType.AMBIGUOUS_INTERPRETATION),
@@ -853,6 +925,21 @@ def _add_duplicates(ledger: _Ledger, curves: tuple[CurveIdentification, ...]) ->
         )
 
 
+def _unmatched_prefix(ledger: _Ledger, choice: PrefixChoice) -> None:
+    """The recorded prefix is not on a curve in this file. It is reported and not applied. D103."""
+
+    ledger.add(
+        "prefix_choice_not_applied",
+        (("decision_id", choice.decision_id), ("prefix", choice.prefix)),
+        (
+            f"Prefix {choice.prefix} has a recorded strip from decision {choice.decision_id}. "
+            "That prefix is not on a curve in this file, so the choice is not applied."
+        ),
+        (),
+        {"prefix": choice.prefix, "decision_id": choice.decision_id},
+    )
+
+
 def _unmatched_pass(ledger: _Ledger, choice: PassChoice, refs: tuple[CurveRef, ...]) -> None:
     """The recorded pass is not one this file lists. It is reported and not applied. D94."""
 
@@ -954,13 +1041,19 @@ def _add_passes(
     return tuple(defaults)
 
 
-def _add_prefixes(ledger: _Ledger, curves: tuple[CurveIdentification, ...]) -> None:
+def _add_prefixes(
+    ledger: _Ledger,
+    curves: tuple[CurveIdentification, ...],
+    applied: frozenset[str],
+) -> None:
     groups: dict[str, list[CurveIdentification]] = {}
     for ident in curves:
         if ident.prefix_proposal is None:
             continue
         groups.setdefault(ident.prefix_proposal.prefix, []).append(ident)
     for prefix in sorted(groups):
+        if prefix in applied:
+            continue
         members = groups[prefix]
         version = members[0].prefix_proposal.table_version if members[0].prefix_proposal is not None else ""
         stripped = []
@@ -992,6 +1085,7 @@ def _add_prefixes(ledger: _Ledger, curves: tuple[CurveIdentification, ...]) -> N
                 "table_version": version,
                 "members": _json([str(item.curve) for item in members]),
                 "stripped_matches": _json(stripped),
+                "options": _json([f"Strip {prefix}"]),
             },
         )
 
@@ -1059,7 +1153,7 @@ CONTRACT = StageContract(
     ),
     declines_when=(
         "An unrecognised mnemonic stays UNKNOWN, with no family, and is not processed.",
-        "A recognised vendor prefix is not stripped.",
+        "A recognised vendor prefix is not stripped unless a reviewed decision for this file strips it (D103).",
         "A local mnemonic that repeats a shipped mnemonic is not applied.",
         "A similarity suggestion is not adopted as the identification.",
     ),
@@ -1074,8 +1168,9 @@ def identify(
     local_tables_directory: Path | None = None,
     explicit_mappings: tuple[ExplicitMapping, ...] = (),
     pass_choices: tuple[PassChoice, ...] = (),
+    prefix_choices: tuple[PrefixChoice, ...] = (),
 ) -> IdentificationResult:
-    """Identify every curve. D31–D42, D91, D94, D96, C3, UXC1, UXC4, UXC9.
+    """Identify every curve. D31–D42, D91, D94, D96, D103, C3, UXC1, UXC4, UXC9.
 
     Does not write the dataset, the overlay, or the local tables directory.
     When ``local_tables_directory`` is omitted, the app-data path is used if
@@ -1083,8 +1178,10 @@ def identify(
     ``explicit_mappings`` are THIS_ITEM mappings from a session. They are
     applied only because the caller passed them. ``pass_choices`` are pass
     answers for this well, including one saved for all wells and applied
-    here. They are applied only because the caller passed them. Marking an
-    earlier result stale is not done here.
+    here. They are applied only because the caller passed them.
+    ``prefix_choices`` strip a recognised prefix on this file only, and only
+    for members the decision did not leave out whose stripped name matches a
+    family. Marking an earlier result stale is not done here.
 
     Parameters
     ----------
@@ -1098,6 +1195,8 @@ def identify(
         THIS_ITEM mappings to apply on this call. Empty applies none.
     pass_choices:
         Pass choices to apply on this call. Empty applies none.
+    prefix_choices:
+        Prefix strips to apply on this call. Empty strips none.
 
     Returns
     -------
@@ -1112,7 +1211,8 @@ def identify(
         not a PassChoice.
     ValueError
         If Stage 0 has no dataset, Stage 1 did not complete with an index,
-        or two pass choices name one family.
+        two pass choices name one family, two prefix choices name one prefix,
+        or an excluded curve is not a member of its prefix group.
     """
 
     if not isinstance(ingest, IngestResult):
@@ -1134,18 +1234,58 @@ def identify(
     catalog = _catalog(shipped, local)
     by_curve = _mapping_index(explicit_mappings, tuple(curve.ref for curve in dataset.curves))
     by_family = _pass_index(pass_choices)
+    by_prefix = _prefix_index(prefix_choices)
     index_ref = depth.alias.source
-    identified = tuple(
+    plain = tuple(
         _identify_curve(curve.ref, curve.original_mnemonic, index_ref, catalog, by_curve.get(curve.ref))
         for curve in dataset.curves
     )
+    groups: dict[str, set[CurveRef]] = {}
+    for ident in plain:
+        if ident.prefix_proposal is not None:
+            groups.setdefault(ident.prefix_proposal.prefix, set()).add(ident.curve)
+    applied: set[str] = set()
+    for prefix in sorted(by_prefix):
+        choice = by_prefix[prefix]
+        members = groups.get(prefix, set())
+        if not members:
+            if choice.excluded:
+                raise ValueError(
+                    f"Excluded curve {choice.excluded[0]} is not a member of the {prefix} prefix group."
+                )
+            continue
+        for ref in choice.excluded:
+            if ref not in members:
+                raise ValueError(f"Excluded curve {ref} is not a member of the {prefix} prefix group.")
+        applied.add(prefix)
+    identified = tuple(
+        _stripped(ident, None if ident.prefix_proposal is None else by_prefix.get(ident.prefix_proposal.prefix))
+        if ident.prefix_proposal is not None and ident.prefix_proposal.prefix in applied
+        else ident
+        for ident in plain
+    )
+    strips: list[PrefixStrip] = []
+    for prefix in sorted(applied):
+        choice = by_prefix[prefix]
+        identified_curves = tuple(
+            ident.curve
+            for ident in identified
+            if ident.prefix_proposal is not None
+            and ident.prefix_proposal.prefix == prefix
+            and ident.decision_id == choice.decision_id
+        )
+        strips.append(PrefixStrip(prefix, choice.decision_id, identified_curves, choice.excluded))
     ledger = _Ledger(ingest)
     _add_unknown_notices(ledger, identified)
     _add_duplicates(ledger, identified)
     defaults = _add_passes(ledger, identified, by_family)
-    _add_prefixes(ledger, identified)
+    _add_prefixes(ledger, identified, frozenset(applied))
+    for prefix in sorted(by_prefix):
+        if prefix in groups:
+            continue
+        _unmatched_prefix(ledger, by_prefix[prefix])
     _add_clashes(ledger, identified, catalog)
-    return IdentificationResult(StageStatus.COMPLETE, tuple(ledger.items), identified, defaults)
+    return IdentificationResult(StageStatus.COMPLETE, tuple(ledger.items), identified, defaults, tuple(strips))
 
 
 def _mapping_index(
@@ -1184,17 +1324,34 @@ def _pass_index(choices: tuple[PassChoice, ...]) -> dict[str, PassChoice]:
     return found
 
 
+def _prefix_index(choices: tuple[PrefixChoice, ...]) -> dict[str, PrefixChoice]:
+    """Index prefix choices by prefix. Two choices for one prefix are refused. D103."""
+
+    if type(choices) is not tuple:
+        raise TypeError("prefix_choices must be a tuple of PrefixChoice")
+    found: dict[str, PrefixChoice] = {}
+    for choice in choices:
+        if not isinstance(choice, PrefixChoice):
+            raise TypeError("prefix_choices must be a tuple of PrefixChoice")
+        if choice.prefix in found:
+            raise ValueError(f"Two prefix choices name {choice.prefix}.")
+        found[choice.prefix] = choice
+    return found
+
+
 def registered_stage(
     ingest: IngestResult,
     depth: DepthAxisResult,
     local_tables_directory: Path | None = None,
     explicit_mappings: tuple[ExplicitMapping, ...] = (),
     pass_choices: tuple[PassChoice, ...] = (),
+    prefix_choices: tuple[PrefixChoice, ...] = (),
 ) -> RegisteredStage:
-    """A runner stage that identifies ``ingest`` and does not replace it. D24, C5, D94.
+    """A runner stage that identifies ``ingest`` and does not replace it. D24, C5, D94, D103.
 
     ``local_tables_directory`` is forwarded to ``identify``. None uses the
-    app-data path and does not create it. ``pass_choices`` is forwarded too.
+    app-data path and does not create it. ``pass_choices`` and
+    ``prefix_choices`` are forwarded too.
     """
 
     def unmet(context: RunContext) -> tuple[str, ...]:
@@ -1213,6 +1370,7 @@ def registered_stage(
             local_tables_directory=local_tables_directory,
             explicit_mappings=explicit_mappings,
             pass_choices=pass_choices,
+            prefix_choices=prefix_choices,
         )
         return StageOutcome(result.status, result.findings)
 

@@ -22,6 +22,7 @@ from polish.decisions.apply import (
     explicit_mappings,
     null_choices,
     pass_choices,
+    prefix_choices,
     unit_choices,
 )
 from polish.decisions.session import (
@@ -53,6 +54,7 @@ __all__ = [
     "load_session",
     "outstanding",
     "pass_choices",
+    "prefix_choices",
     "save_preferences",
     "save_session",
     "session_path",

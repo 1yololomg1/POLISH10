@@ -47,10 +47,11 @@ from polish.model.mapping import roles_stated_by_family
 from polish.model.states import BlockType, Disposition, IssueDisposition, UserAction
 from polish.tables.loader import load_local_decisions, load_shipped_tables
 
-_SESSION_SCHEMA_VERSION = "2"
+_SESSION_SCHEMA_VERSION = "3"
+_READ_SCHEMA_VERSIONS = frozenset({"2", "3"})
 _PREFERENCES_SCHEMA_VERSION = "1"
 _SESSION_SUFFIX = ".polish-session.json"
-_DECISION_KEYS = frozenset(
+_DECISION_KEYS_V2 = frozenset(
     {
         "decision_id",
         "finding_id",
@@ -70,6 +71,7 @@ _DECISION_KEYS = frozenset(
         "role",
     }
 )
+_DECISION_KEYS_V3 = _DECISION_KEYS_V2 | frozenset({"batch_id", "excluded"})
 _FILE_KEYS = frozenset({"schema_version", "file_hash", "input_name", "decisions"})
 _TERMINAL = frozenset(
     {
@@ -654,6 +656,8 @@ def _rerecord(
         family_id=decision.family_id,
         user_label=decision.user_label,
         role=decision.role,
+        batch_id=decision.batch_id,
+        excluded=decision.excluded,
     )
 
 
@@ -842,6 +846,8 @@ def _decision_json(record: DecisionRecord) -> dict[str, object]:
         "family_id": record.family_id,
         "user_label": record.user_label,
         "role": record.role,
+        "batch_id": record.batch_id,
+        "excluded": list(record.excluded),
     }
 
 
@@ -854,10 +860,10 @@ def _read_session(path: Path) -> dict[str, object]:
     if unknown:
         raise ValueError(f"{path.name} has unknown keys: {sorted(unknown)}.")
     version = payload.get("schema_version")
-    if version != _SESSION_SCHEMA_VERSION:
+    if version not in _READ_SCHEMA_VERSIONS:
         raise ValueError(
             f"{path.name} has session schema version {version!r}. "
-            f"This code reads session schema {_SESSION_SCHEMA_VERSION!r}."
+            f"This code reads session schema {_SESSION_SCHEMA_VERSION!r}, and also reads schema '2'."
         )
     file_hash = payload.get("file_hash")
     input_name = payload.get("input_name")
@@ -868,17 +874,20 @@ def _read_session(path: Path) -> dict[str, object]:
     raw_decisions = payload.get("decisions")
     if not isinstance(raw_decisions, list):
         raise ValueError(f"{path.name} decisions must be a list.")
-    decisions = tuple(_decode_decision(item, file_hash) for item in raw_decisions)
+    if not isinstance(version, str):
+        raise ValueError(f"{path.name} has session schema version {version!r}.")
+    decisions = tuple(_decode_decision(item, file_hash, version) for item in raw_decisions)
     return {"file_hash": file_hash, "input_name": input_name, "decisions": decisions}
 
 
-def _decode_decision(item: object, file_hash: str) -> DecisionRecord:
+def _decode_decision(item: object, file_hash: str, schema_version: str) -> DecisionRecord:
     if not isinstance(item, dict):
         raise ValueError("A session decision must be an object.")
-    unknown = set(item) - _DECISION_KEYS
+    keys = _DECISION_KEYS_V3 if schema_version == "3" else _DECISION_KEYS_V2
+    unknown = set(item) - keys
     if unknown:
         raise ValueError(f"A session decision has unknown keys: {sorted(unknown)}.")
-    missing = _DECISION_KEYS - set(item)
+    missing = keys - set(item)
     if missing:
         raise ValueError(f"A session decision is missing {sorted(missing)}.")
     action_text = item["action"]
@@ -897,6 +906,16 @@ def _decode_decision(item: object, file_hash: str) -> DecisionRecord:
     chosen = item["chosen_option"]
     supersedes = item["supersedes"]
     digest = item["evidence_digest"]
+    if schema_version == "3":
+        raw_batch = item["batch_id"]
+        batch_id = None if raw_batch is None else _text(raw_batch, "batch_id")
+        raw_excluded = item["excluded"]
+        if not isinstance(raw_excluded, list) or not all(isinstance(entry, str) for entry in raw_excluded):
+            raise ValueError("excluded must be a list of curve references.")
+        excluded = tuple(raw_excluded)
+    else:
+        batch_id = None
+        excluded = ()
     return DecisionRecord(
         decision_id=_text(item["decision_id"], "decision_id"),
         finding_id=_text(item["finding_id"], "finding_id"),
@@ -914,6 +933,8 @@ def _decode_decision(item: object, file_hash: str) -> DecisionRecord:
         family_id=None if family is None else _text(family, "family_id"),
         user_label=None if label is None else _text(label, "user_label"),
         role=None if role is None else _text(role, "role"),
+        batch_id=batch_id,
+        excluded=excluded,
     )
 
 

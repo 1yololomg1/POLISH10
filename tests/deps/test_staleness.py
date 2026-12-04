@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from polish.decisions.apply import apply_decision
+from polish.decisions.batch import commit_batch, propose_prefix_strip
 from polish.decisions.session import save_session
 from polish.decisions.versions import versions_in_force
 from polish.deps import (
@@ -203,6 +204,26 @@ def test_a_run_checked_against_its_own_session_is_current(tmp_path: Path):
     assert held_id in stage2.answers
     assert held_id not in stage2.given
     _expect_current(reasked, held=frozenset({held_id}))
+
+    strip_root = tmp_path / "strip"
+    strip_root.mkdir()
+    strip_path, strip_tables, strip_app = _well(strip_root, [("LFP_GR", "GAPI")])
+    opened_strip = _run(strip_path, strip_tables, strip_app)
+    group = next(item for item in opened_strip.identification.findings if item.check == "prefix_group")
+    proposal = propose_prefix_strip(opened_strip.session_load.session, group, opened_strip.ingest.dataset.curves)
+    chosen_strip = commit_batch(
+        opened_strip.session_load.session,
+        proposal,
+        reason="vendor prefix",
+        timestamp=_WHEN,
+    )
+    save_session(chosen_strip)
+    strip_run = _run(strip_path, strip_tables, strip_app)
+    _expect_current(strip_run)
+    strip_id = chosen_strip.decisions[-1].decision_id
+    stage2_strip = next(item for item in stamp_run(strip_run).stamps if item.stage == 2)
+    assert stage2_strip.answers.count(strip_id) == 1
+    assert strip_id in stage2_strip.given
 
 
 def test_a_default_pass_stays_current_after_an_acknowledgement(tmp_path: Path):

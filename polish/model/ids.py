@@ -148,6 +148,28 @@ class CurveRef:
     def __str__(self) -> str:
         return f"curve:{self.dataset_id.serialise()}#{self.column_index}"
 
+    @classmethod
+    def parse(cls, text: str) -> CurveRef:
+        """Inverse of ``str``. D30, D103.
+
+        The column is the integer after the last ``#``, which is the form
+        ``__str__`` writes. The dataset half is ``DatasetId.parse``.
+        """
+
+        if not isinstance(text, str):
+            raise TypeError("curve reference text must be a str")
+        if not text.startswith("curve:"):
+            raise ValueError(f"Cannot parse curve reference {text!r}")
+        dataset_text, mark, column_text = text[len("curve:") :].rpartition("#")
+        column_ok = column_text.isdecimal() and column_text == str(int(column_text))
+        if mark != "#" or not column_ok:
+            raise ValueError(f"Cannot parse curve reference {text!r}")
+        try:
+            dataset_id = DatasetId.parse(dataset_text)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Cannot parse curve reference {text!r}") from exc
+        return cls(dataset_id, int(column_text))
+
 
 @dataclass(frozen=True)
 class SampleRef:

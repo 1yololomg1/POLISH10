@@ -1,10 +1,8 @@
 """Render finding evidence for the queue. UXC2, supplement section 4.1.
 
 A curve reference, and a list of them, is shown as "col N MNEMONIC" from the
-loaded dataset. DatasetId.parse reads the dataset part of a reference; there
-is no CurveRef parser, so the column is the integer after the last "#", which
-is the form CurveRef.__str__ writes. Lists show at most 20 items, then
-"and N more". A source hash is never printed.
+loaded dataset. CurveRef.parse reads a reference. Lists show at most 20
+items, then "and N more". A source hash is never printed.
 
 Structure
 ---------
@@ -18,7 +16,7 @@ import json
 import re
 from collections.abc import Mapping
 
-from polish.model.ids import CurveRef, DatasetId
+from polish.model.ids import CurveRef
 
 # How many list items are written before "and N more". A display limit, not a
 # scientific threshold.
@@ -99,18 +97,12 @@ def _column_label(ref: CurveRef, mnemonics: Mapping[int, str]) -> str:
 
 
 def _curve_ref(text: str) -> CurveRef | None:
-    """Parse ``curve:{dataset}#{column}`` using DatasetId.parse. None if it is not one."""
+    """Parse ``curve:{dataset}#{column}`` with CurveRef.parse. None if it is not one."""
 
-    if not text.startswith("curve:"):
-        return None
-    dataset_text, mark, column_text = text[len("curve:") :].rpartition("#")
-    if mark != "#" or column_text == "" or not column_text.isdecimal():
-        return None
     try:
-        dataset_id = DatasetId.parse(dataset_text)
+        return CurveRef.parse(text)
     except (TypeError, ValueError):
         return None
-    return CurveRef(dataset_id, int(column_text))
 
 
 def _sample_label(text: str, mnemonics: Mapping[int, str]) -> str | None:

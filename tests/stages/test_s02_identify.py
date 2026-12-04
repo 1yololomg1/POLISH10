@@ -18,7 +18,9 @@ from polish.decisions.apply import apply_decision, pass_choices
 from polish.decisions.session import open_session
 from polish.model.ids import CurveRef
 from polish.model.overlay import Overlay
+from polish.model.mapping import ExplicitMapping
 from polish.model.pass_choice import PassChoice
+from polish.model.prefix_choice import PrefixChoice
 from polish.model.states import (
     USER_MAPPED_LABEL,
     BlockType,
@@ -544,10 +546,95 @@ def test_lfp_prefix_group_size_matches_golden_facts(tmp_path: Path):
     assert len(findings) == 1
     members = json.loads(str(findings[0].evidence.as_dict()["members"]))
     assert len(members) == expected
+    assert json.loads(str(findings[0].evidence.as_dict()["options"])) == ["Strip LFP_"]
     stripped = json.loads(str(findings[0].evidence.as_dict()["stripped_matches"]))
     synt = [row for row in stripped if row["mnemonic"] == "LFP_DT_SYNT"]
     assert len(synt) == 1
     assert synt[0]["would_match_mnemonic"] == "DT"
+
+
+def test_a_reviewed_strip_identifies_only_the_members_it_keeps(tmp_path: Path):
+    """A strip applies to members with a family and leaves the rest as they were. D103."""
+
+    specs = [
+        ("LFP_GR", "GAPI"),
+        ("LFP_DT_SYNT", "US/F"),
+        ("LFP_NOPE", "UNK"),
+        ("LFP_NPHI", "V/V"),
+        ("LFP_RHOB", "G/C3"),
+    ]
+    local = tmp_path / "no-local-tables"
+    body = _las(_curve_block(specs), _data(1 + len(specs)))
+    ingested = ingest(_write(tmp_path, body), read_at=_WHEN)
+    assert ingested.dataset is not None
+    depth = classify(ingested)
+    plain = identify(ingested, depth, local_tables_directory=local)
+    group = next(item for item in plain.findings if item.check == "prefix_group")
+    assert json.loads(str(group.evidence.as_dict()["options"])) == ["Strip LFP_"]
+    by_name = {item.mnemonic: item for item in plain.curves}
+    excluded = (by_name["LFP_NPHI"].curve,)
+    mapped = ExplicitMapping(
+        by_name["LFP_RHOB"].curve,
+        "BULK_DENSITY",
+        CurveRole.MEASURED_LOG,
+        None,
+        decision_id="map-1",
+    )
+    choice = PrefixChoice("LFP_", excluded, "dec-strip")
+    result = identify(
+        ingested,
+        depth,
+        local_tables_directory=local,
+        explicit_mappings=(mapped,),
+        prefix_choices=(choice, PrefixChoice("QQQ_", (), "dec-missing")),
+    )
+    assert not any(item.check == "prefix_group" for item in result.findings)
+    missing = [item for item in result.findings if item.check == "prefix_choice_not_applied"]
+    assert len(missing) == 1
+    assert missing[0].evidence.as_dict()["prefix"] == "QQQ_"
+    assert missing[0].evidence.as_dict()["decision_id"] == "dec-missing"
+    kept = {item.mnemonic: item for item in result.curves}
+    gr = kept["LFP_GR"]
+    assert gr.mnemonic == "LFP_GR"
+    assert gr.family_id == "GAMMA_RAY_TOTAL"
+    assert gr.evidence_tier is EvidenceTier.CITED
+    assert gr.role is CurveRole.MEASURED_LOG
+    assert gr.decision_id == "dec-strip"
+    assert gr.prefix_proposal is not None
+    assert any(step.rule == "prefix_stripped" and step.applied and step.table == "vendor_prefixes" for step in gr.trace)
+    assert any(step.rule == "prefix_stripped" and step.applied and step.entry == "GR" for step in gr.trace)
+    synt = kept["LFP_DT_SYNT"]
+    assert synt.family_id == "SONIC_COMPRESSIONAL"
+    assert synt.evidence_tier is EvidenceTier.CITED
+    assert synt.role is CurveRole.SYNTHETIC_SOURCE
+    assert synt.decision_id == "dec-strip"
+    assert synt.processing_eligibility is ProcessingEligibility.NOT_ELIGIBLE_ROLE
+    nope = kept["LFP_NOPE"]
+    assert nope.family_id is None
+    assert nope.decision_id is None
+    assert any(item.check == "mnemonic_unrecognised" and item.evidence.as_dict()["mnemonic"] == "LFP_NOPE" for item in result.findings)
+    left = kept["LFP_NPHI"]
+    assert left.family_id is None
+    assert left.decision_id is None
+    assert any(item.check == "mnemonic_unrecognised" and item.evidence.as_dict()["mnemonic"] == "LFP_NPHI" for item in result.findings)
+    rhob = kept["LFP_RHOB"]
+    assert rhob.family_id == "BULK_DENSITY"
+    assert rhob.evidence_tier is EvidenceTier.USER_DEFINED
+    assert rhob.decision_id == "map-1"
+    assert len(result.prefix_strips) == 1
+    strip = result.prefix_strips[0]
+    assert strip.prefix == "LFP_"
+    assert strip.decision_id == "dec-strip"
+    assert strip.identified == (gr.curve, synt.curve)
+    assert strip.excluded == excluded
+    other = ingested.dataset.curves[0].ref
+    with pytest.raises(ValueError, match="not a member"):
+        identify(
+            ingested,
+            depth,
+            local_tables_directory=local,
+            prefix_choices=(PrefixChoice("LFP_", (other,), "dec-bad"),),
+        )
 
 
 def test_display_log_scale_is_not_read_by_interpolation_code():

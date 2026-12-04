@@ -215,7 +215,11 @@ _STAGE2_NOTICE_KEYS = frozenset(
 # A recorded pass that this file does not list names the family, the pass,
 # and the decision (D94). family_id and decision_id are already permitted on
 # INFORMATIONAL through later sets; pass_name is declared for this notice.
-_STAGE2_INFORMATIONAL_KEYS = _STAGE2_NOTICE_KEYS | frozenset({"decision_id", "family_id", "pass_name"})
+# A recorded prefix strip that this file does not list names the prefix and
+# the decision (D103), the way D94 added pass_name for a pass.
+_STAGE2_INFORMATIONAL_KEYS = _STAGE2_NOTICE_KEYS | frozenset(
+    {"decision_id", "family_id", "pass_name", "prefix"}
+)
 _STAGE2_AMBIGUOUS_KEYS = frozenset(
     {
         "prefix",
@@ -457,11 +461,11 @@ def evidence_digest(finding: FindingRecord) -> str:
 
 
 class DecisionScope(Enum):
-    """Where a decision applies. UXC4, OD-22, D91, D92.
+    """Where a decision applies. UXC4, OD-22, D91, D92, D103.
 
     One vocabulary. In a message, LOCAL_RULE is "all wells" and THIS_ITEM is
-    "this well". SELECTED_ITEMS, DETECTED_GROUP and ALL_MATCHING_IN_FILE are
-    named here and are not applied to one finding (P15).
+    "this well". SELECTED_ITEMS stays refused. DETECTED_GROUP and
+    ALL_MATCHING_IN_FILE are recorded only by ``commit_batch``.
     """
 
     THIS_ITEM = "THIS_ITEM"
@@ -482,6 +486,31 @@ class DecisionActor(Enum):
     DEFAULT_APPLIED = "DEFAULT_APPLIED"
 
 
+def _check_batch(scope: DecisionScope, batch_id: str | None, excluded: tuple[str, ...]) -> None:
+    """batch_id and excluded follow the scope. D103.
+
+    DETECTED_GROUP and ALL_MATCHING_IN_FILE require a batch id. Every other
+    scope requires it to be absent. Excluded curve references are allowed
+    only on a detected group, and each one must parse as a CurveRef.
+    """
+
+    grouped = scope in {DecisionScope.DETECTED_GROUP, DecisionScope.ALL_MATCHING_IN_FILE}
+    if grouped:
+        if not _nonempty(batch_id):
+            raise ValueError(f"{scope.value} requires a batch id.")
+    elif batch_id is not None:
+        raise ValueError("A batch id is recorded only for a detected group or for every matching item in this file.")
+    if type(excluded) is not tuple or not all(isinstance(item, str) for item in excluded):
+        raise TypeError("excluded must be a tuple of curve references.")
+    if excluded and scope is not DecisionScope.DETECTED_GROUP:
+        raise ValueError("Excluded curves are recorded only for a detected group.")
+    for text in excluded:
+        try:
+            CurveRef.parse(text)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Excluded entry {text!r} is not a curve reference.") from exc
+
+
 @dataclass(frozen=True)
 class DecisionRecord:
     """Disposition linked to one finding. D46, D63, D79, D86, D91, D92, D96, UXC4.
@@ -499,7 +528,10 @@ class DecisionRecord:
     ``family_id`` is required for MAP_EXPLICITLY and is a shipped family id.
     ``user_label`` is the optional name the user keeps. ``role`` is the curve
     role of a mapping. It is required for MAP_EXPLICITLY and is never
-    UNKNOWN. Records are append-only: a change is a new record.
+    UNKNOWN. ``batch_id`` is required for DETECTED_GROUP and
+    ALL_MATCHING_IN_FILE and is absent otherwise (D103). ``excluded`` is the
+    curve references a prefix decision left out, and is allowed only for
+    DETECTED_GROUP. Records are append-only: a change is a new record.
     """
 
     decision_id: str
@@ -518,6 +550,8 @@ class DecisionRecord:
     family_id: str | None = None
     user_label: str | None = None
     role: str | None = None
+    batch_id: str | None = None
+    excluded: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not _nonempty(self.decision_id):
@@ -573,6 +607,7 @@ class DecisionRecord:
             raise ValueError("MAP_EXPLICITLY requires a family_id")
         if self.action is UserAction.MAP_EXPLICITLY and self.role is None:
             raise ValueError("MAP_EXPLICITLY requires a role.")
+        _check_batch(self.scope, self.batch_id, self.excluded)
 
 
 def project_for_export(finding: FindingRecord, decision: DecisionRecord | None) -> Finding:

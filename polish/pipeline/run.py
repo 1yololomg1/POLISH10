@@ -15,9 +15,11 @@ the Stage 0 run with no answers and applied before the depth-unit choice.
 A depth-unit choice is matched against the Stage 1 run with no answers.
 A mapping is matched against the
 run that asks the unrecognised-name notice or the incompatible-unit warning.
-A pass choice is matched against identification after those mappings. A unit
-choice is matched against interpretation after the mappings and the pass
-choices. A question that is not raised in its own kind's run is not extracted.
+A prefix strip is matched against that same run and applied with the
+mappings, before pass choices. A pass choice is matched against
+identification after those mappings and prefix strips. A unit choice is
+matched against interpretation after the mappings, the prefix strips and the
+pass choices. A question that is not raised in its own kind's run is not extracted.
 Runs are not merged. An answer a stage used stays linked to the finding it
 answered, including the evidence fingerprint, so a later load can check it.
 Answers re-run stages, so Stage 3 may start before Stage 2 finishes. The
@@ -31,7 +33,14 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from polish.decisions.apply import depth_unit_choices, explicit_mappings, null_choices, pass_choices, unit_choices
+from polish.decisions.apply import (
+    depth_unit_choices,
+    explicit_mappings,
+    null_choices,
+    pass_choices,
+    prefix_choices,
+    unit_choices,
+)
 from polish.decisions.session import SessionLoad, load_session
 from polish.model.findings import DecisionRecord, FindingRecord
 from polish.model.states import StageStatus, UnitInterpretation, ValidationOutcome
@@ -54,7 +63,7 @@ class WellRun:
     the final stages raised, plus each applied answer's question as it was
     asked when that question is no longer raised. ``applied`` are the
     decisions a stage used, in order: NULL choices, depth-unit choices,
-    mappings, pass choices, unit choices.
+    mappings, prefix strips, pass choices, unit choices.
     ``reasked`` are decisions a stage used whose question is raised again.
     ``session_load`` is the load of that question set. This run does not
     answer the changed-file question.
@@ -267,7 +276,7 @@ def run_well(
     app_data: Path | None = None,
     progress: ProgressHook | None = None,
 ) -> WellRun:
-    """Run Stages 0-4 with the session saved beside ``path``. D98, D48, D66, D91, D93, D94, C5.
+    """Run Stages 0-4 with the session saved beside ``path``. D98, D48, D66, D91, D93, D94, D103, C5.
 
     Does not write a session file, a table, or a folder. Does not answer the
     changed-file question. A stage runs only when the stage before it is
@@ -388,7 +397,7 @@ def _with_answers(
     tuple[DecisionRecord, ...],
     tuple[FindingRecord, ...],
 ]:
-    """Apply mappings, then pass choices, then unit choices. D98, D48.
+    """Apply mappings, then prefix strips, then pass choices, then unit choices. D98, D103, D48.
 
     A stage result already produced with no answers of that kind is reused
     when the extractor returns nothing. A session on hold (D48) applies none.
@@ -423,14 +432,16 @@ def _with_answers(
         reporter.finish(4, validity)
         return identified, units, validity, (), (), ()
     mappings = explicit_mappings(asked.session)
+    strips = prefix_choices(asked.session)
     mapped = identified
-    if mappings:
+    if mappings or strips:
         mapped = identify(
             ingested,
             depth,
             local_tables_directory=local_tables_directory,
             explicit_mappings=mappings,
             pass_choices=(),
+            prefix_choices=strips,
         )
     passes_load = load_session(path, _collect(ingested, depth, mapped), app_data=app_data)
     passes = pass_choices(passes_load.session)
@@ -442,6 +453,7 @@ def _with_answers(
             local_tables_directory=local_tables_directory,
             explicit_mappings=mappings,
             pass_choices=passes,
+            prefix_choices=strips,
         )
     reporter.finish(2, chosen)
     opened = units if chosen is identified else interpret(ingested, chosen, unit_choices=())
@@ -520,9 +532,18 @@ def _used(
         applied.append(record)
         restored.append(finding)
 
+    strip_ids: list[str] = []
+    seen_strips: set[str] = set()
+    for strip in identification.prefix_strips:
+        if strip.decision_id in seen_strips:
+            continue
+        seen_strips.add(strip.decision_id)
+        strip_ids.append(strip.decision_id)
     for curve in identification.curves:
-        if curve.decision_id is not None:
+        if curve.decision_id is not None and curve.decision_id not in seen_strips:
             take(mappings_load, curve.decision_id)
+    for decision_id in strip_ids:
+        take(mappings_load, decision_id)
     for choice in identification.default_passes:
         take(passes_load, choice.decision_id)
     for curve in units.curves:

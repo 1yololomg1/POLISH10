@@ -21,7 +21,7 @@ This document adds exactly two handles and nothing else:
 - **OD-nn** — an open decision listed in Part 1
 - **Pnn** — a Cursor prompt in Part 5
 
-Everything else keeps the handle its source document gave it: **Stage 0–10**, **D1–D102**, **F1–F19**, **UXC1–UXC10**, **DEP-UX-nn**, **C1–C7**. No "Phase" numbers appear here — milestones are named, not numbered, because the contracts document and the supplement each already have a different "Phase 0" (see OD-08).
+Everything else keeps the handle its source document gave it: **Stage 0–10**, **D1–D103**, **F1–F19**, **UXC1–UXC10**, **DEP-UX-nn**, **C1–C7**. No "Phase" numbers appear here — milestones are named, not numbered, because the contracts document and the supplement each already have a different "Phase 0" (see OD-08).
 
 Slots in prompts look like **⟦OD-nn: …⟧**. A prompt with an unfilled slot is not ready to send.
 
@@ -525,7 +525,7 @@ but was invented is the worst possible defect.
 
 ## Governing documents (in docs/governing/)
 - POLISH_pipeline_contracts.md — invariants C1–C7
-- POLISH_decision_register.md — decisions D1–D102, findings F1–F19
+- POLISH_decision_register.md — decisions D1–D103, findings F1–F19
 - POLISH_design_brief.md — interface intent
 - POLISH_UIUX_cohesion_supplement.md — UXC items (adopted: UXC1–UXC10, all ten)
 - POLISH_build_plan.md — open decisions OD-nn, prompts Pnn
@@ -2417,6 +2417,8 @@ unchanged).
 
 **Needs:** P14. OD-22.
 
+Sent 4 Dec 2026, rewritten for the code at 60fb923, with its screen part (P21 items 4 and 6); see the commit.
+
 ````text
 POLISH rebuild — P15: Batch decisions with scope preview.
 
@@ -2710,6 +2712,7 @@ UXC3, UXC4, UXC7; supplement §4.1–§4.3.
    evidence with table version, exact affected count, preview list, non-affected
    list, scope options, and per-member exclusion before commit. One commit action,
    labelled with the count ("Apply to N curves"). Uses P15 only.
+   Batch review built with P15 (4 Dec 2026): prefix strip and acknowledging like notices together, this file only.
 
 5. Refusals panel (UXC7): every refusal and non-eligibility as a completed,
    evidence-backed outcome — what was not done, why, where, whether the raw
@@ -2720,7 +2723,7 @@ UXC3, UXC4, UXC7; supplement §4.1–§4.3.
    and view (marked non-current, prior result still visible); a persistent impact
    summary built from P14's impact_summary, with direct recovery actions
    (re-run stage / go to items). Copy example from UXC3.
-   Rail, items and impact summary built with P14 (3 Dec 2026). Marking the depth view, and the export readiness summary (P22), are still to come.
+   Rail, items and impact summary built with P14 (3 Dec 2026). The depth view is marked from P15 (4 Dec 2026). The export readiness summary is P22.
 
 7. Decisions go through P13–P15 only. The UI keeps no decision state of its own.
 
@@ -3175,7 +3178,7 @@ Implements: D14, D1 (PyInstaller constraints), supplement Part F scenarios 1–6
 
 # APPENDIX B — Keyboard map (approved 3 Dec 2026, built in P18b)
 
-Single keys (letters, digits, + − [ ] ?) act only while focus is in the findings list. After a load, and after Esc, the list takes focus. Enter and Esc act in the action form. Ctrl+O, Ctrl+R and F1 act anywhere in the window.
+Single keys (letters, digits, + − [ ] ?) act only while focus is in the findings list. After a load, after a record, and after Esc, the list takes focus. Enter and Esc act in the action form. Ctrl+O, Ctrl+R and F1 act anywhere in the window.
 
 1–9, X and D select their action and put the cursor in the reason box. M puts it in the family box. Enter in the form records; Esc closes it without recording. A records at once. It needs no reason, and recording again supersedes it, so it is reversible (D83). [ and ] select a stage, and that stage's first finding is selected. Ctrl+O opens a file, Ctrl+R re-runs, and F1 shows the keymap as well as ?.
 
@@ -3191,7 +3194,7 @@ A key whose action is not offered, or not built yet, says why in the status bar.
 | X | findings list | Reject POLISH's proposal: cursor to the reason box | P18b |
 | M | findings list | Map explicitly: cursor to the family box | P18b |
 | D | findings list | Defer: cursor to the reason box | P18b |
-| B | findings list | Batch review for this item's group | P21 |
+| B | findings list | Batch review for this item's group | P15 |
 | O | findings list | Overlay on or off | P27 |
 | G | findings list | Go to the item's depth | P21 |
 | Z | findings list | Full-well view | P18b |

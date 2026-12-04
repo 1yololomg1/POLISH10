@@ -1263,7 +1263,7 @@ def test_use_saved_decisions_rerecords_only_the_unchanged_unit_question(tmp_path
     assert kept_session_path(path, recorded).read_bytes() == original
 
 
-def test_a_version_1_session_is_refused_and_a_saved_file_is_schema_2(tmp_path: Path):
+def test_a_version_1_session_is_refused_and_a_saved_file_is_schema_3(tmp_path: Path):
     path = _file(tmp_path)
     session_path(path).write_text(
         json.dumps(
@@ -1283,7 +1283,8 @@ def test_a_version_1_session_is_refused_and_a_saved_file_is_schema_2(tmp_path: P
     finding = _noted()
     saved = save_session(_apply(open_session(path, (finding,)), finding, UserAction.ACKNOWLEDGE))
     payload = json.loads(saved.read_text(encoding="utf-8"))
-    assert payload["schema_version"] == "2"
+    assert payload["schema_version"] == "3"
+    assert all("batch_id" in item and "excluded" in item for item in payload["decisions"])
     assert payload["decisions"]
     assert all(re.fullmatch(r"[0-9a-f]{64}", item["evidence_digest"]) for item in payload["decisions"])
     save_preferences(tmp_path / "prefs", {"note": "as recorded"})

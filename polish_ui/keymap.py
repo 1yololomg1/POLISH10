@@ -59,7 +59,7 @@ class Binding:
     """One keyboard binding. D100, UXC5.
 
     ``keys`` are the labels in the help overlay and the tokens ``key_token``
-    returns. ``prompt`` is None when P18b builds the action.
+    returns. ``prompt`` is None when the action is built.
     """
 
     keys: tuple[str, ...]
@@ -89,7 +89,7 @@ BINDINGS: tuple[Binding, ...] = (
     Binding(("X",), "findings list", "Reject POLISH's proposal: cursor to the reason box", None),
     Binding(("M",), "findings list", "Map explicitly: cursor to the family box", None),
     Binding(("D",), "findings list", "Defer: cursor to the reason box", None),
-    Binding(("B",), "findings list", "Batch review for this item's group", "P21"),
+    Binding(("B",), "findings list", "Batch review for this item's group", None),
     Binding(("O",), "findings list", "Overlay on or off", "P27"),
     Binding(("G",), "findings list", "Go to the item's depth", "P21"),
     Binding(("Z",), "findings list", "Full-well view", None),

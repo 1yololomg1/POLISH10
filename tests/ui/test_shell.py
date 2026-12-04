@@ -1019,7 +1019,7 @@ def test_every_binding_acts_or_explains(window, tmp_path: Path, monkeypatch: pyt
         pressed.add(token)
 
     for token, fragment in (
-        ("B", "not built yet (P21)"),
+        ("B", "No batch for this item."),
         ("O", "not built yet (P27)"),
         ("G", "not built yet (P21)"),
         ("Enter", "not built yet (P20)"),

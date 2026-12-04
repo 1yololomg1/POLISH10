@@ -34,6 +34,7 @@ from polish.decisions.apply import (
     explicit_mappings,
     null_choices,
     pass_choices,
+    prefix_choices,
     unit_choices,
 )
 from polish.decisions.session import Session
@@ -452,8 +453,8 @@ def _decision_parts(session: Session, stamped_ids: frozenset[str], now_ids: froz
 def _selector_ids(session: Session, stage: int) -> frozenset[str]:
     """Decision ids the stage's selectors return now. D102.
 
-    Stage 0 reads NULL choices, stage 1 depth-unit choices, stage 2 mappings
-    and pass choices, stage 3 unit choices. Stage 4 is given none.
+    Stage 0 reads NULL choices, stage 1 depth-unit choices, stage 2 mappings,
+    prefix strips and pass choices, stage 3 unit choices. Stage 4 is given none.
     """
 
     if stage == 0:
@@ -461,7 +462,7 @@ def _selector_ids(session: Session, stage: int) -> frozenset[str]:
     elif stage == 1:
         choices = depth_unit_choices(session)
     elif stage == 2:
-        choices = explicit_mappings(session) + pass_choices(session)
+        choices = explicit_mappings(session) + prefix_choices(session) + pass_choices(session)
     elif stage == 3:
         choices = unit_choices(session)
     elif stage == 4:
@@ -489,8 +490,22 @@ def _recorded_answers(stage: int, result: object) -> tuple[str, ...]:
     if stage == 1:
         return _one_id(getattr(result, "depth_unit_decision_id"))
     if stage == 2:
-        recorded = [item.decision_id for item in result.curves if item.decision_id is not None]
-        recorded.extend(item.decision_id for item in result.default_passes)
+        recorded: list[str] = []
+        seen: set[str] = set()
+
+        def add(decision_id: str) -> None:
+            if decision_id in seen:
+                return
+            seen.add(decision_id)
+            recorded.append(decision_id)
+
+        for item in result.curves:
+            if item.decision_id is not None:
+                add(item.decision_id)
+        for item in result.prefix_strips:
+            add(item.decision_id)
+        for item in result.default_passes:
+            add(item.decision_id)
         return tuple(recorded)
     if stage == 3:
         return tuple(item.decision_id for item in result.curves if item.decision_id is not None)
