@@ -1,7 +1,8 @@
 """The batch review, in place of the item detail and the action form. D103, UXC4.
 
 The findings list stays where it is. Cancel and Esc close the review without
-recording. The copy is wording.py.
+recording. The copy is wording.py. The not-affected rows are a read-only
+list, at most six rows tall. The member list keeps room for six rows.
 
 Structure
 ---------
@@ -18,7 +19,10 @@ from polish.model.states import BlockType, CurveRole
 from polish.model.words import words
 from polish_ui import wording
 
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
+
+# The two lists each keep this many rows on screen. More rows scroll.
+_LIST_ROWS = 6
 
 
 class BatchReview(QtWidgets.QWidget):
@@ -48,9 +52,13 @@ class BatchReview(QtWidgets.QWidget):
         self.not_affected_button.setCheckable(True)
         self.not_affected_button.setChecked(True)
         self.not_affected_button.toggled.connect(self._toggle_not_affected)
-        self.not_affected = QtWidgets.QLabel("")
-        self.not_affected.setWordWrap(True)
-        self.not_affected.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.not_affected = QtWidgets.QListWidget()
+        self.not_affected.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.not_affected.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.NoSelection)
+        self.not_affected.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+        self.not_affected.setUniformItemSizes(True)
+        self.not_affected.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.not_affected.setTextElideMode(QtCore.Qt.TextElideMode.ElideNone)
         self.file_only = QtWidgets.QLabel(wording.THIS_FILE_ONLY)
         self.file_only.setWordWrap(True)
         self.reason_edit = QtWidgets.QLineEdit()
@@ -99,16 +107,22 @@ class BatchReview(QtWidgets.QWidget):
             self.action.setText(wording.acknowledge_action())
             self.why.setText(wording.acknowledge_why(block_words, grouped["stage"], grouped["stage_name"]))
             self.reason_edit.setPlaceholderText("Reason (optional)")
-        self.count.setText(wording.batch_count(strip, len(proposal.members)))
+        if strip:
+            identified = sum(1 for member in proposal.members if member.would_family is not None)
+            self.count.setText(wording.strip_count(len(proposal.members), identified))
+        else:
+            self.count.setText(wording.batch_count(False, len(proposal.members)))
         self._fill_members(proposal)
-        lines = []
+        self.not_affected.clear()
         for item in proposal.not_affected:
             name = item.mnemonic if item.mnemonic else "this curve"
-            lines.append(f"{name}: {item.reason}")
-        self.not_affected.setText("\n".join(lines))
+            row = QtWidgets.QListWidgetItem(f"{name}: {item.reason}")
+            row.setFlags(QtCore.Qt.ItemFlag.ItemIsEnabled)
+            self.not_affected.addItem(row)
         self.not_affected_button.setText(wording.not_affected_heading(len(proposal.not_affected)))
         self.not_affected_button.setChecked(True)
-        self.not_affected.setVisible(bool(lines))
+        self.not_affected.setVisible(self.not_affected.count() > 0)
+        self._fit_lists()
         self.rerun_line.setVisible(stale)
         self._refresh_button()
 
@@ -147,8 +161,51 @@ class BatchReview(QtWidgets.QWidget):
             self._member_layout.addWidget(box)
             self._boxes.append((member.member_id, box))
 
+    def showEvent(self, event: QtGui.QShowEvent) -> None:
+        """Refit both lists once the style knows a row's height. D103."""
+
+        super().showEvent(event)
+        self._fit_lists()
+
+    def _fit_lists(self) -> None:
+        """Cap the not-affected list at six rows, and keep six member rows. D103."""
+
+        self._fit_not_affected()
+        self._fit_members()
+
+    def _fit_not_affected(self) -> None:
+        count = self.not_affected.count()
+        if count == 0:
+            self.not_affected.setMinimumHeight(0)
+            self.not_affected.setMaximumHeight(0)
+            return
+        row = self.not_affected.sizeHintForRow(0)
+        if row < 1:
+            row = self.not_affected.fontMetrics().height() + 8
+        frame = self.not_affected.frameWidth() * 2
+        height = min(count, _LIST_ROWS) * row + frame
+        self.not_affected.setMinimumHeight(height)
+        self.not_affected.setMaximumHeight(height)
+        # More than six rows scrolls. Always show the bar: a transient bar is
+        # invisible in a still grab, so the extra rows would look cut off.
+        if count > _LIST_ROWS:
+            policy = QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOn
+        else:
+            policy = QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        self.not_affected.setVerticalScrollBarPolicy(policy)
+
+    def _fit_members(self) -> None:
+        if not self._boxes:
+            return
+        row = self._boxes[0][1].sizeHint().height()
+        if row < 1:
+            return
+        frame = self.member_scroll.frameWidth() * 2
+        bar = self.member_scroll.horizontalScrollBar().sizeHint().height()
+        self.member_scroll.setMinimumHeight(_LIST_ROWS * row + frame + bar)
+
     def _toggle_not_affected(self, open_list: bool) -> None:
-        self.not_affected.setVisible(open_list and bool(self.not_affected.text()))
+        self.not_affected.setVisible(open_list and self.not_affected.count() > 0)
 
     def _kept(self) -> int:
         return sum(1 for _member_id, box in self._boxes if box.isChecked())

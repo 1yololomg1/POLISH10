@@ -33,7 +33,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from polish.decisions import session_path
 from polish.model.states import UserAction
-from polish_ui import wording
+from polish_ui import theme, wording
 from polish_ui.loading import load_well
 from polish_ui.queue_panel import CHOOSE_FAMILY
 from polish_ui.window import LoadWorker, MainWindow
@@ -104,6 +104,53 @@ def _rail(window: MainWindow) -> list[str]:
 
 def _rail_status(text: str) -> str:
     return text.split("\n", 1)[0].split(": ", 1)[1]
+
+
+def test_opening_a_file_draws_the_tracks_once(window, tmp_path: Path):
+    """A load paints the table without redrawing the tracks for every cell. D103."""
+
+    calls = {"n": 0}
+    original = window._draw_tracks
+
+    def wrapped() -> None:
+        calls["n"] += 1
+        original()
+
+    window._draw_tracks = wrapped
+    window.open_path(_write(tmp_path, _las()))
+    assert calls["n"] == 1
+    box = None
+    for row in range(window.table.rowCount()):
+        item = window.table.item(row, 0)
+        if item is not None and item.flags() & QtCore.Qt.ItemFlag.ItemIsUserCheckable:
+            box = item
+            break
+    assert box is not None
+    calls["n"] = 0
+    if box.checkState() == QtCore.Qt.CheckState.Checked:
+        box.setCheckState(QtCore.Qt.CheckState.Unchecked)
+    else:
+        box.setCheckState(QtCore.Qt.CheckState.Checked)
+    assert calls["n"] == 1
+
+
+def test_track_labels_stay_dark_when_the_application_text_is_light(app, tmp_path: Path):
+    """The tracks labels keep AXIS_COLOUR even if the application text is white. D103."""
+
+    original = app.palette()
+    window = None
+    try:
+        pale = QtGui.QPalette(original)
+        pale.setColor(QtGui.QPalette.ColorRole.WindowText, QtGui.QColor("white"))
+        app.setPalette(pale)
+        window = MainWindow(app_data=tmp_path / "app", local_tables_directory=tmp_path / "tables", synchronous=True)
+        ink = QtGui.QColor(theme.AXIS_COLOUR)
+        assert window.tracks_note.palette().color(QtGui.QPalette.ColorRole.WindowText) == ink
+        assert window.tracks_stale.palette().color(QtGui.QPalette.ColorRole.WindowText) == ink
+    finally:
+        app.setPalette(original)
+        if window is not None:
+            dispose(window)
 
 
 def test_opening_a_file_shows_the_depth_and_curve_results_and_writes_nothing(window, tmp_path: Path):

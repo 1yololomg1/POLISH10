@@ -44,6 +44,11 @@ def _plain_boxes(review):
     return [pair for pair in review.member_checks() if "stays not identified" in pair[1].text()]
 
 
+def _not_affected_lines(review) -> list[str]:
+    widget = review.not_affected
+    return [widget.item(row).text() for row in range(widget.count())]
+
+
 def test_the_strip_review_records_one_decision_and_refuses_it_while_out_of_date(
     window, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
@@ -69,9 +74,16 @@ def test_the_strip_review_records_one_decision_and_refuses_it_while_out_of_date(
     plain = _plain_boxes(review)
     assert len(family) + len(plain) == len(members)
     assert review.apply_button.text() == f"Apply to {len(members)} curves"
+    proposal = review._proposal
+    identified = sum(1 for member in proposal.members if member.would_family is not None)
+    staying = len(proposal.members) - identified
+    assert review.count.text() == (
+        f"{len(proposal.members)} curves: stripping identifies {identified}; {staying} stay not identified."
+    )
     assert review.not_affected_button.text() == "Not affected (1)"
-    assert review.not_affected.text().count("\n") == 0
-    assert "No LFP_ prefix" in review.not_affected.text()
+    lines = _not_affected_lines(review)
+    assert len(lines) == 1
+    assert "No LFP_ prefix" in lines[0]
     assert "This file only" in review.file_only.text()
     for _member_id, box in family[:3]:
         box.setChecked(False)
@@ -119,7 +131,7 @@ def test_the_strip_review_records_one_decision_and_refuses_it_while_out_of_date(
             review.action.text(),
             review.why.text(),
             review.count.text(),
-            review.not_affected.text(),
+            "\n".join(_not_affected_lines(review)),
             review.file_only.text(),
             review.rerun_line.text(),
             review.apply_button.text(),
@@ -143,6 +155,7 @@ def test_an_acknowledgement_on_a_fresh_load_writes_one_batch_and_marks_nothing(w
     path = _copy_lfp(tmp_path)
     window.open_path(path)
     notices = [item for item in window.queue.findings_shown() if item.check == "mnemonic_unrecognised"]
+    window.resize(1500, 900)
     window.show()
     window.queue.select_finding(notices[0].id)
     window.queue.tree.setFocus()
@@ -150,9 +163,20 @@ def test_an_acknowledgement_on_a_fresh_load_writes_one_batch_and_marks_nothing(w
     _press(window.queue.tree, "B")
     review = window.queue.review
     assert review.isVisible()
-    left = [line for line in review.not_affected.text().splitlines() if line]
+    QtWidgets.QApplication.instance().processEvents()
+    left = _not_affected_lines(review)
     assert left
+    assert len(left) == len(review._proposal.not_affected)
+    assert len(left) > 6
     assert all("Removing the prefix would identify this curve" in line for line in left)
+    assert review.not_affected.verticalScrollBar().maximum() > 0
+    row_height = review.member_checks()[0][1].sizeHint().height()
+    assert row_height > 0
+    assert review.member_scroll.viewport().height() >= 6 * row_height
+    review.not_affected_button.setChecked(False)
+    assert review.not_affected.isHidden()
+    review.not_affected_button.setChecked(True)
+    assert review.not_affected.isVisible()
     kept = len(review.member_checks())
     assert kept == len(notices) - len(left)
     review.apply_button.click()

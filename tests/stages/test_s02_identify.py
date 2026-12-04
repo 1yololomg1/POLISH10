@@ -9,16 +9,19 @@ from __future__ import annotations
 import ast
 import datetime
 import json
+import shutil
 from pathlib import Path
 
 import pytest
 
 from core.curve_identification import build_mnemonic_database
 from polish.decisions.apply import apply_decision, pass_choices
-from polish.decisions.session import open_session
+from polish.decisions.batch import commit_batch, propose_prefix_strip
+from polish.decisions.local_store import update_mnemonic
+from polish.decisions.session import open_session, save_session
 from polish.model.ids import CurveRef
 from polish.model.overlay import Overlay
-from polish.model.mapping import ExplicitMapping
+from polish.model.mapping import ExplicitMapping, roles_stated_by_family
 from polish.model.pass_choice import PassChoice
 from polish.model.prefix_choice import PrefixChoice
 from polish.model.states import (
@@ -30,6 +33,7 @@ from polish.model.states import (
     StageStatus,
     UserAction,
 )
+from polish.pipeline.run import run_well
 from polish.stages.contract import StageContract, StageGuarantees, StageRequires
 from polish.stages.runner import RegisteredStage, RunContext, Runner, StageOutcome
 from polish.stages.s00_ingest import ingest
@@ -601,8 +605,13 @@ def test_a_reviewed_strip_identifies_only_the_members_it_keeps(tmp_path: Path):
     assert gr.role is CurveRole.MEASURED_LOG
     assert gr.decision_id == "dec-strip"
     assert gr.prefix_proposal is not None
-    assert any(step.rule == "prefix_stripped" and step.applied and step.table == "vendor_prefixes" for step in gr.trace)
-    assert any(step.rule == "prefix_stripped" and step.applied and step.entry == "GR" for step in gr.trace)
+    unstripped = by_name["LFP_GR"].trace
+    assert gr.trace[: len(unstripped)] == unstripped
+    applied_steps = gr.trace[len(unstripped) :]
+    assert applied_steps
+    assert all(step.rule == "prefix_stripped" and step.applied for step in applied_steps)
+    assert any(step.table == "vendor_prefixes" for step in applied_steps)
+    assert any(step.entry == "GR" for step in applied_steps)
     synt = kept["LFP_DT_SYNT"]
     assert synt.family_id == "SONIC_COMPRESSIONAL"
     assert synt.evidence_tier is EvidenceTier.CITED
@@ -635,6 +644,126 @@ def test_a_reviewed_strip_identifies_only_the_members_it_keeps(tmp_path: Path):
             local_tables_directory=local,
             prefix_choices=(PrefixChoice("LFP_", (other,), "dec-bad"),),
         )
+
+
+def _copy_lfp(tmp_path: Path, name: str) -> Path:
+    dest = tmp_path / name
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(_FIXTURES / "159-19A_LFP.las", dest)
+    return dest
+
+
+def _one_role(family_id: str) -> str:
+    stated = roles_stated_by_family(load_shipped_tables(), family_id)
+    assert len(stated) == 1, (family_id, stated)
+    return stated[0].value
+
+
+def test_a_curves_own_name_comes_before_a_prefix_strip(tmp_path: Path):
+    """A saved name is not stripped, and a this-well mapping stays. D91, D103."""
+
+    saved_family = "GAMMA_RAY_TOTAL"
+    tables = tmp_path / "local-tables"
+    update_mnemonic(
+        tables,
+        {
+            "mnemonic": "LFP_RT",
+            "family": saved_family,
+            "tier": "USER_DEFINED",
+            "decision_id": "map-all",
+            "role": _one_role(saved_family),
+        },
+        confirm=False,
+    )
+    path = _copy_lfp(tmp_path, "own-name/159-19A_LFP.las")
+    app = tmp_path / "app"
+    ingested = ingest(path, read_at=_WHEN)
+    assert ingested.dataset is not None
+    depth = classify(ingested)
+    plain = identify(ingested, depth, local_tables_directory=tables)
+    rt = next(item for item in plain.curves if item.mnemonic == "LFP_RT")
+    assert rt.family_id == saved_family
+    assert rt.evidence_tier is EvidenceTier.USER_DEFINED
+    assert rt.prefix_proposal is None
+    group = next(item for item in plain.findings if item.check == "prefix_group")
+    member_texts = json.loads(str(group.evidence.as_dict()["members"]))
+    assert str(rt.curve) not in member_texts
+    session = open_session(path, plain.findings)
+    proposal = propose_prefix_strip(session, group, ingested.dataset.curves)
+    assert len(proposal.members) == len(member_texts)
+    assert all(item.mnemonic != "LFP_RT" for item in proposal.members)
+    own_name = [
+        item
+        for item in proposal.not_affected
+        if item.reason == "Identified by its own name; the prefix stays"
+    ]
+    assert [item.mnemonic for item in own_name] == ["LFP_RT"]
+    committed = commit_batch(session, proposal, reason="vendor prefix", timestamp=_WHEN)
+    save_session(committed)
+    strip_id = committed.decisions[-1].decision_id
+    result = run_well(path, read_at=_WHEN, local_tables_directory=tables, app_data=app)
+    assert result.identification is not None
+    by_name = {item.mnemonic: item for item in result.identification.curves}
+    kept = by_name["LFP_RT"]
+    assert kept.family_id == saved_family
+    assert kept.evidence_tier is EvidenceTier.USER_DEFINED
+    assert kept.decision_id is None
+    identified_members = [item for item in proposal.members if item.would_family is not None]
+    assert identified_members
+    for member in identified_members:
+        curve = by_name[member.mnemonic]
+        assert curve.family_id == member.would_family
+        assert curve.evidence_tier.value == member.would_tier
+        assert curve.decision_id == strip_id
+
+    fresh = _copy_lfp(tmp_path, "this-well/159-19A_LFP.las")
+    empty = tmp_path / "absent-local-tables"
+    again = ingest(fresh, read_at=_WHEN)
+    assert again.dataset is not None
+    again_depth = classify(again)
+    identified = identify(again, again_depth, local_tables_directory=empty)
+    again_group = next(item for item in identified.findings if item.check == "prefix_group")
+    again_session = open_session(fresh, identified.findings)
+    before = propose_prefix_strip(again_session, again_group, again.dataset.curves)
+    target = next(item for item in before.members if item.would_family is not None)
+    mapped_family = "BULK_DENSITY" if target.would_family != "BULK_DENSITY" else saved_family
+    notice = next(
+        item
+        for item in identified.findings
+        if item.check == "mnemonic_unrecognised" and item.evidence.as_dict().get("mnemonic") == target.mnemonic
+    )
+    mapped = apply_decision(
+        again_session,
+        notice,
+        UserAction.MAP_EXPLICITLY,
+        reason="this well",
+        family_id=mapped_family,
+        role=_one_role(mapped_family),
+        timestamp=_WHEN,
+    )
+    mapping_id = mapped.decisions[-1].decision_id
+    proposal_mapped = propose_prefix_strip(mapped, again_group, again.dataset.curves)
+    held = [item for item in proposal_mapped.not_affected if item.reason == "Mapped by you; the mapping stays"]
+    assert [item.mnemonic for item in held] == [target.mnemonic]
+    assert all(item.mnemonic != target.mnemonic for item in proposal_mapped.members)
+    assert len(proposal_mapped.members) == len(before.members) - 1
+    recorded = commit_batch(mapped, proposal_mapped, reason="vendor prefix", timestamp=_WHEN)
+    save_session(recorded)
+    mapped_run = run_well(fresh, read_at=_WHEN, local_tables_directory=empty, app_data=app)
+    assert mapped_run.identification is not None
+    mapped_curves = {item.mnemonic: item for item in mapped_run.identification.curves}
+    stayed = mapped_curves[target.mnemonic]
+    assert stayed.family_id == mapped_family
+    assert stayed.evidence_tier is EvidenceTier.USER_DEFINED
+    assert stayed.decision_id == mapping_id
+    strip_members = [item for item in proposal_mapped.members if item.would_family is not None]
+    assert strip_members
+    recorded_strip = recorded.decisions[-1].decision_id
+    for member in strip_members:
+        curve = mapped_curves[member.mnemonic]
+        assert curve.family_id == member.would_family
+        assert curve.evidence_tier.value == member.would_tier
+        assert curve.decision_id == recorded_strip
 
 
 def test_display_log_scale_is_not_read_by_interpolation_code():

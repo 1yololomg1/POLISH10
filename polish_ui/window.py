@@ -275,6 +275,29 @@ def _reserved(text: str, height: int) -> QtWidgets.QWidget:
     return region
 
 
+def _log_paper_text(label: QtWidgets.QLabel, *, fill: bool) -> None:
+    """Black text on a label that sits on the white tracks. D103.
+
+    The colour is ``AXIS_COLOUR``, set on this label's own palette, so a
+    light application palette does not paint it white. ``fill`` paints the
+    same white as the tracks, for the out-of-date line.
+    """
+
+    palette = label.palette()
+    ink = QtGui.QColor(AXIS_COLOUR)
+    for group in (
+        QtGui.QPalette.ColorGroup.Active,
+        QtGui.QPalette.ColorGroup.Inactive,
+        QtGui.QPalette.ColorGroup.Disabled,
+    ):
+        palette.setColor(group, QtGui.QPalette.ColorRole.WindowText, ink)
+        if fill:
+            palette.setColor(group, QtGui.QPalette.ColorRole.Window, QtGui.QColor("white"))
+    if fill:
+        label.setAutoFillBackground(True)
+    label.setPalette(palette)
+
+
 def _quantity(value: object) -> str:
     if value is None:
         return "not recorded"
@@ -347,9 +370,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tracks.scene().sigMouseMoved.connect(self._hover)
         self.tracks_note = QtWidgets.QLabel(_NO_TRACKS, self.tracks)
         self.tracks_note.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+        _log_paper_text(self.tracks_note, fill=False)
         self.tracks_note.hide()
         self.tracks_stale = QtWidgets.QLabel(wording.TRACKS_OUT_OF_DATE, self.tracks)
         self.tracks_stale.setWordWrap(True)
+        _log_paper_text(self.tracks_stale, fill=True)
         self.tracks_stale.hide()
         self.tracks.installEventFilter(self)
         self.readout = QtWidgets.QLabel(_READOUT_DEFAULT)
@@ -1230,6 +1255,9 @@ class MainWindow(QtWidgets.QMainWindow):
         labels = [
             name + wording.HEADER_OUT_OF_DATE if index in marked else name for index, name in enumerate(_COLUMNS)
         ]
+        # A font set on a fresh cell changes it, and column 0 redraws the tracks.
+        # The signals stay blocked for the whole pass, as they do in _show_curves.
+        self.table.blockSignals(True)
         self.table.setHorizontalHeaderLabels(labels)
         italic = self.table.font()
         italic.setItalic(True)
@@ -1241,6 +1269,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 if item is None:
                     continue
                 item.setFont(italic if column in marked else plain)
+        self.table.blockSignals(False)
         self.tracks_stale.setVisible(0 in stale)
         if 0 in stale:
             self._place_tracks_stale()

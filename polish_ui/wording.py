@@ -148,3 +148,13 @@ def batch_count(kind_curves: bool, count: int) -> str:
 
     noun = "curves" if kind_curves else "items"
     return f"{count} {noun}"
+
+
+def strip_count(members: int, identified: int) -> str:
+    """How many curves the strip identifies, and how many stay not identified. D103, UXC4.
+
+    ``identified`` is the members whose stripped name has a family.
+    """
+
+    staying = members - identified
+    return f"{members} curves: stripping identifies {identified}; {staying} stay not identified."

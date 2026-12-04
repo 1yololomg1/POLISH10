@@ -18,11 +18,12 @@ identify
 registered_stage
     The same identification behind the stage runner.
 
-Matching, in order: exact whole token; a recognised qualifier split; a
-vendor prefix stripped only by a reviewed decision for this file (D103),
-and otherwise recorded as a proposal that is not applied; a similarity
-suggestion that is not applied. Pattern fallback, unit scoring, and the legacy confidence
-formula are not used.
+Matching, in order: exact whole token; a recognised qualifier split. A
+vendor prefix is proposed only when that name has no family from the tables
+and is not on the leave-unchanged list (D91, D35, D103). It is stripped only
+by a reviewed decision for this file, and otherwise the proposal is not
+applied. A similarity suggestion is not applied. Pattern fallback, unit
+scoring, and the legacy confidence formula are not used.
 
 Similarity is copied from core/curve_identification.py
 ``CurveIdentificationEngine._fuzzy_match_mnemonic``, including its guards.
@@ -682,17 +683,29 @@ def _identify_curve(
     catalog: _Catalog,
     mapping: ExplicitMapping | None,
 ) -> CurveIdentification:
+    """One curve. Its own name, from the tables, comes before a prefix. D91, D35, D103.
+
+    A prefix proposal is computed only when ``_match_text`` on the name as
+    written has no family. That match reads the shipped and local tables.
+    An explicit mapping is this well: it does not add or remove membership,
+    so the prefix group is the same on every run. A leave-unchanged name is
+    never a member.
+    """
+
+    unchanged = mnemonic.upper().strip() in UNCHANGED_MNEMONICS
     if mapping is not None:
-        if mnemonic.upper().strip() in UNCHANGED_MNEMONICS:
+        if unchanged:
             raise ValueError(f"{mnemonic} is on the leave-unchanged list and is never mappable.")
         if catalog.shipped.family(mapping.family_id) is None:
             raise ValueError(f"Family {mapping.family_id!r} is not in the shipped tables.")
         text = _explicit_text(mnemonic, mapping, catalog)
+        named = _match_text(mnemonic, catalog, similarity=False)
     else:
         text = _match_text(mnemonic, catalog, similarity=True)
+        named = text
     trace = list(text.trace)
     proposal: PrefixProposal | None = None
-    prefix = _prefix_for(mnemonic, catalog.shipped.prefixes)
+    prefix = None if unchanged or named.family_id is not None else _prefix_for(mnemonic, catalog.shipped.prefixes)
     if prefix is not None:
         remainder = mnemonic.strip()[len(prefix.prefix) :]
         hypothetical = _match_text(remainder, catalog, similarity=False)
@@ -726,8 +739,11 @@ def _identify_curve(
 def _stripped(ident: CurveIdentification, choice: PrefixChoice | None) -> CurveIdentification:
     """Apply a reviewed strip. The mnemonic stays as written. D103, D35.
 
+    The curve's trace is kept. The applied steps are appended after it.
     An excluded member, a member whose match has no family, and a member that
     already carries a decision (an explicit mapping) stay as identified.
+    A curve with no prefix proposal stays as identified, including one the
+    tables already identify by its own name.
     """
 
     proposal = ident.prefix_proposal
@@ -738,7 +754,8 @@ def _stripped(ident: CurveIdentification, choice: PrefixChoice | None) -> CurveI
     match = proposal.match
     if match.family_id is None:
         return ident
-    steps = [TraceStep("vendor_prefixes", proposal.prefix, "prefix_stripped", True)]
+    steps = list(ident.trace)
+    steps.append(TraceStep("vendor_prefixes", proposal.prefix, "prefix_stripped", True))
     for qualifier in match.qualifiers:
         steps.append(TraceStep("qualifier_tokens", qualifier.token, "qualifier_split", True))
     table = "local_mnemonics" if match.tier is EvidenceTier.USER_DEFINED else "shipped_mnemonics"
@@ -1181,7 +1198,9 @@ def identify(
     here. They are applied only because the caller passed them.
     ``prefix_choices`` strip a recognised prefix on this file only, and only
     for members the decision did not leave out whose stripped name matches a
-    family. Marking an earlier result stale is not done here.
+    family. A name the tables already identify, and a leave-unchanged name,
+    is not a member. An explicit mapping does not change that membership.
+    Marking an earlier result stale is not done here.
 
     Parameters
     ----------

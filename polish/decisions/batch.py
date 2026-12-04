@@ -42,15 +42,9 @@ from polish.model.states import (
     permitted_actions,
 )
 
-_TERMINAL = frozenset(
-    {
-        IssueDisposition.RESOLVED,
-        IssueDisposition.ACCEPTED,
-        IssueDisposition.DEFERRED,
-        IssueDisposition.DECLINED_BY_POLISH,
-    }
-)
 _WOULD_IDENTIFY = "Removing the prefix would identify this curve"
+_MAPPED_STAYS = "Mapped by you; the mapping stays"
+_OWN_NAME = "Identified by its own name; the prefix stays"
 
 
 class BatchKind(Enum):
@@ -172,16 +166,20 @@ class BatchProposal:
 
 
 def propose_prefix_strip(session: object, finding: FindingRecord, curves: tuple[Curve, ...]) -> BatchProposal:
-    """Preview stripping one prefix group. Writes nothing. D103, UXC4, D35.
+    """Preview stripping one prefix group. Writes nothing. D103, UXC4, D35, D91.
 
     The finding must be a ``prefix_group`` in ``session``. Members are that
-    finding's members. Not affected is every curve of the file that is not
-    a member, with the reason "No {prefix} prefix".
+    finding's members, except a curve an explicit mapping in force maps.
+    That curve is not affected, with the reason "Mapped by you; the mapping
+    stays", and it is not a member row. A curve that has the prefix but is
+    not a member is not affected, with the reason "Identified by its own
+    name; the prefix stays". Every other curve of the file is not affected,
+    with the reason "No {prefix} prefix".
 
     Raises
     ------
     ValueError
-        The finding is not a prefix group in this session.
+        The finding is not a prefix group in this session, or no member row remains.
     """
 
     _session(session)
@@ -226,20 +224,35 @@ def propose_prefix_strip(session: object, finding: FindingRecord, curves: tuple[
         )
     if not members:
         raise ValueError("This prefix group has no members, so there is no batch.")
-    member_ids = {item.member_id for item in members}
-    not_affected = tuple(
-        NotAffected(curve.ref, curve.original_mnemonic, None, f"No {prefix} prefix")
-        for curve in curves
-        if str(curve.ref) not in member_ids
-    )
+    from polish.decisions.apply import explicit_mappings
+
+    mapped_curves = {item.curve for item in explicit_mappings(session)}
+    member_rows = [item for item in members if item.curve not in mapped_curves]
+    mapped_aside = [item for item in members if item.curve in mapped_curves]
+    if not member_rows:
+        raise ValueError("This prefix group has no members, so there is no batch.")
+    shown = {item.member_id for item in member_rows}
+    held_back = {item.member_id for item in mapped_aside}
+    not_affected_rows = [
+        NotAffected(item.curve, item.mnemonic, None, _MAPPED_STAYS) for item in mapped_aside
+    ]
+    for curve in curves:
+        text = str(curve.ref)
+        if text in shown or text in held_back:
+            continue
+        if curve.original_mnemonic.strip().upper().startswith(prefix.strip().upper()):
+            reason = _OWN_NAME
+        else:
+            reason = f"No {prefix} prefix"
+        not_affected_rows.append(NotAffected(curve.ref, curve.original_mnemonic, None, reason))
     return BatchProposal(
         BatchKind.PREFIX_STRIP,
         UserAction.CHOOSE_OPTION,
         DecisionScope.DETECTED_GROUP,
         (stored.id,),
         (("prefix", prefix), ("table", "vendor prefix table"), ("table_version", version)),
-        tuple(members),
-        not_affected,
+        tuple(member_rows),
+        tuple(not_affected_rows),
     )
 
 
