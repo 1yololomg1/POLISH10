@@ -30,6 +30,7 @@ import matplotlib.pyplot as plt
 from matplotlib.figure import Figure
 
 from core.curve_identification import CurveIdentificationEngine
+from core.gap_filling import GeologicalContext
 from core.unit_standardization import IndustryUnitStandardizer
 from core.well_loaders import WellLoadingMixin
 from petrophysics.constants import PHYSICAL_CONSTANTS
@@ -37,6 +38,8 @@ from petrophysics.constants import PHYSICAL_CONSTANTS
 _APP = Path(__file__).resolve().parents[2] / "advanced_preprocessing_system10.py"
 
 _NAMES = (
+    "_loaded_column_unit",
+    "_unit_of_curve_on",
     "_keep_loaded_curve_record",
     "_note_loaded_curve_unit",
     "_snapshot_single_state",
@@ -44,6 +47,7 @@ _NAMES = (
     "_dataset_from_current_state",
     "_gen_well_id_from_info",
     "load_data",
+    "_clear_per_file_state",
     "ensure_curve_statistics",
     "_is_porosity_curve",
     "_is_saturation_curve",
@@ -193,6 +197,7 @@ def _load() -> dict:
         "LABEL_UPPER_LEFT": "upper left",
         "messagebox": _Messagebox(),
         "SafeFileHandler": _SafeFileHandler,
+        "GeologicalContext": GeologicalContext,
         "Dict": dict,
         "Any": object,
         "List": list,
