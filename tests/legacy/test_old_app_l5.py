@@ -72,6 +72,10 @@ _NAMES = (
     "apply_depth_axis",
     "apply_depth_axis_shared",
     "_curve_record_for",
+    "_names_for_picked_curve",
+    "_run_has_curve_result",
+    "_conversion_for_unit_pair",
+    "_apply_drawing_conversion",
     "_loaded_name_for",
     "_depth_kind_of",
     "_depth_axis_label",
@@ -87,6 +91,7 @@ _NAMES = (
     "_plot_unprocessed_single_curve",
     "_plot_unprocessed_depth_based_curves",
     "plot_comparison",
+    "_connect_comparison_legend_toggle",
     "_plot_single_curve_popup",
     "_plot_single_curve_comparison_popup",
     "_plot_comparison_popup",
@@ -193,6 +198,8 @@ def _load() -> dict:
         "PHYSICAL_CONSTANTS": PHYSICAL_CONSTANTS,
         "LABEL_ORIGINAL_DATA": "Original Data",
         "LABEL_MISSING_DATA": "Missing Data",
+        "LABEL_SIGNIFICANT_CHANGES": "Significant Changes",
+        "LABEL_OFFSET_POINTS": "offset points",
         "LABEL_UPPER_RIGHT": "upper right",
         "LABEL_UPPER_LEFT": "upper left",
         "messagebox": _Messagebox(),
@@ -373,8 +380,11 @@ def _depth_name(signature) -> str:
 
 
 def _ylabels(figure: Figure) -> list[str]:
+    """Y labels on the data axes. A colour bar is not a depth axis."""
     labels = []
     for axis in figure.axes:
+        if axis.get_label() == "<colorbar>":
+            continue
         text = axis.get_ylabel()
         if text:
             labels.append(text)

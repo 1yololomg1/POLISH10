@@ -110,7 +110,13 @@ class SecureStatusManager:
         """Maintain original denoising feedback detail"""
         self.update_status(f"Denoising completed for {curve_name}")
         self.update_status(f"  - Method: {denoise_result.get('method', 'unknown')}")
-        self.update_status(f"  - Quality score: {denoise_result.get('quality', 0):.3f}")
+        # None means this path did not measure a quality. A number from the
+        # denoiser is shown as returned.
+        denoise_quality = denoise_result.get('quality', None)
+        if denoise_quality is None:
+            self.update_status("  - Quality score: not measured")
+        else:
+            self.update_status(f"  - Quality score: {denoise_quality:.3f}")
 
         if 'noise_reduction_db' in denoise_result:
             self.update_status(f"  - Noise reduction: {denoise_result['noise_reduction_db']:.1f} dB")

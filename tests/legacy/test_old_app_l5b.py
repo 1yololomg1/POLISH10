@@ -137,7 +137,13 @@ def _describe(entry) -> tuple[str, str]:
 
 
 def _lines(figure):
-    return [line for axis in figure.axes for line in axis.get_lines()]
+    """Lines on the data axes. A colour bar is not one of them."""
+    return [
+        line
+        for axis in figure.axes
+        if axis.get_label() != "<colorbar>"
+        for line in axis.get_lines()
+    ]
 
 
 def _spacing(depth) -> float:
@@ -164,7 +170,10 @@ def _matches(lines, reference) -> bool:
 
 
 def _assert_depth_for_copy(figure, loaded_depth, processed_depth) -> None:
-    """The axis names the unit of the depth that was drawn, and the traces share it."""
+    """The axis names the unit of the depth that was drawn, and the traces share it.
+
+    Colour-bar axes are skipped. A confidence bar is not a depth axis.
+    """
     lines = _lines(figure)
     assert lines, "plot drew no trace"
     labels = l5._ylabels(figure)
