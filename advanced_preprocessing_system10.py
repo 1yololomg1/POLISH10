@@ -30,7 +30,6 @@ from ui.constants import (  # noqa: E402
 )
 
 # === UI STRING CONSTANTS ===
-LABEL_DEPTH_M = "Depth (m)"
 LABEL_PROCESSED_DATA = "Processed Data"
 LABEL_ORIGINAL_DATA = "Original Data"
 LABEL_MISSING_DATA = "Missing Data"
@@ -2455,6 +2454,11 @@ class AdvancedPreprocessingApplication(WellLoadingMixin, AppUIMixin):
         self.current_data = None
         self.processed_data = None
         self.curve_info = {}
+        # curve_info describes whichever copy a run last edited. The loaded
+        # record describes current_data and is never edited by a run.
+        # rename_map is this run's loaded name to processed name.
+        self.loaded_curve_info = {}
+        self.rename_map = {}
         self.processing_results = {}
         self.original_las_header = None  # Initialize LAS header storage
         self.file_path_var = tk.StringVar()  # Initialize file path variable
@@ -2928,47 +2932,48 @@ class AdvancedPreprocessingApplication(WellLoadingMixin, AppUIMixin):
                 
                 series = pd.to_numeric(self.current_data[col], errors='coerce')
                 self.current_data[col] = series / 100.0
-                if col in self.curve_info:
-                    self.curve_info[col]['unit'] = 'v/v'
-                    self.curve_info[col]['original_unit'] = candidate['unit'] or self.curve_info[col].get('original_unit', '')
-                    # Record in standardization reporter
-                    try:
-                        if hasattr(self, 'standardization_reporter') and self.standardization_reporter:
-                            vals = series.dropna()
-                            if vals.size > 0:
-                                original_sample = float(np.median(vals))
-                                standardized_sample = float(np.median(vals / 100.0))
-                                self.standardization_reporter.record_fractional_standardization(
-                                    curve_name=col,
-                                    original_unit=candidate['unit'] or '%',
-                                    original_value_sample=original_sample,
-                                    standardized_value_sample=standardized_sample
-                                )
-                            else:
-                                self.standardization_reporter.record_fractional_standardization(
-                                    curve_name=col,
-                                    original_unit=candidate['unit'] or '%'
-                                )
-                    except (ValueError, AttributeError, KeyError) as report_error:
-                        # Standardization reporting failed - continue without reporting
-                        self.handle_graceful_degradation(
-                            report_error,
-                            "Unit standardization reporting",
-                            "Continuing standardization without detailed reporting"
-                        )
-                    except Exception as report_error:
-                        # Unexpected error in standardization reporting
-                        self.handle_ui_error(
-                            report_error,
-                            "Unit standardization reporting",
-                            "standardization_reporter",
-                            graceful_degradation=True
-                        )
+                self._note_loaded_curve_unit(
+                    col, 'v/v', candidate['unit'] or ''
+                )
+                # Record in standardization reporter
+                try:
+                    if hasattr(self, 'standardization_reporter') and self.standardization_reporter:
+                        vals = series.dropna()
+                        if vals.size > 0:
+                            original_sample = float(np.median(vals))
+                            standardized_sample = float(np.median(vals / 100.0))
+                            self.standardization_reporter.record_fractional_standardization(
+                                curve_name=col,
+                                original_unit=candidate['unit'] or '%',
+                                original_value_sample=original_sample,
+                                standardized_value_sample=standardized_sample
+                            )
+                        else:
+                            self.standardization_reporter.record_fractional_standardization(
+                                curve_name=col,
+                                original_unit=candidate['unit'] or '%'
+                            )
+                except (ValueError, AttributeError, KeyError) as report_error:
+                    # Standardization reporting failed - continue without reporting
+                    self.handle_graceful_degradation(
+                        report_error,
+                        "Unit standardization reporting",
+                        "Continuing standardization without detailed reporting"
+                    )
+                except Exception as report_error:
+                    # Unexpected error in standardization reporting
+                    self.handle_ui_error(
+                        report_error,
+                        "Unit standardization reporting",
+                        "standardization_reporter",
+                        graceful_degradation=True
+                    )
                 converted.append(col)
             
             if converted:
-                # Refresh stats for display
+                # Refresh stats for display, then the loaded record.
                 self.ensure_curve_statistics()
+                self._keep_loaded_curve_record()
                 note = f"Note: Standardized on upload (%→v/v) for {len(converted)} curve(s): "
                 sample = ', '.join(converted[:10])
                 if len(converted) > 10:
@@ -3002,12 +3007,12 @@ class AdvancedPreprocessingApplication(WellLoadingMixin, AppUIMixin):
                         for curve_name, should_convert in conversions.items():
                             if should_convert and curve_name in self.current_data.columns:
                                 self.current_data[curve_name] = self.current_data[curve_name] / 100.0
-                                if curve_name in self.curve_info:
-                                    self.curve_info[curve_name]['unit'] = 'v/v'
+                                self._note_loaded_curve_unit(curve_name, 'v/v', '%')
                                 self.log_processing(f"   Converted {curve_name}: % → v/v")
                         
-                        # Refresh statistics
+                        # Refresh statistics, then the loaded record.
                         self.ensure_curve_statistics()
+                        self._keep_loaded_curve_record()
         except Exception as e:
             self.log_processing(f"[UNIT AMBIGUITY] Error: {str(e)}")
     
@@ -3343,11 +3348,7 @@ class AdvancedPreprocessingApplication(WellLoadingMixin, AppUIMixin):
                     
                     # Convert from percent to decimal
                     self.current_data[col] = series / 100.0
-                    
-                    # Update curve info
-                    if col in self.curve_info:
-                        self.curve_info[col]['unit'] = 'v/v'
-                        self.curve_info[col]['original_unit'] = unit or self.curve_info[col].get('original_unit', '')
+                    self._note_loaded_curve_unit(col, 'v/v', unit or '')
                     
                     converted.append(col)
                 else:
@@ -3357,8 +3358,9 @@ class AdvancedPreprocessingApplication(WellLoadingMixin, AppUIMixin):
             progress_dialog.destroy()
             
             if converted:
-                # Refresh statistics and display
+                # Refresh statistics and display, then the loaded record.
                 self.ensure_curve_statistics()
+                self._keep_loaded_curve_record()
                 self.update_data_display()
                 
                 # Show comprehensive success message
@@ -3527,16 +3529,13 @@ class AdvancedPreprocessingApplication(WellLoadingMixin, AppUIMixin):
                         
                         # Convert from percent to decimal
                         self.current_data[col] = series / 100.0
-                        
-                        # Update curve info
-                        if col in self.curve_info:
-                            self.curve_info[col]['unit'] = 'v/v'
-                            self.curve_info[col]['original_unit'] = unit or self.curve_info[col].get('original_unit', '')
+                        self._note_loaded_curve_unit(col, 'v/v', unit or '')
                         
                         converted.append(col)
                     
-                    # Refresh display
+                    # Refresh display, then the loaded record.
                     self.ensure_curve_statistics()
+                    self._keep_loaded_curve_record()
                     self.update_data_display()
                     
                     # Close dialog and show success message
@@ -5114,11 +5113,70 @@ Your feedback contributes to software quality and reliability.
     # ============================
     # Multiwell management methods
     # ============================
+    def _keep_loaded_curve_record(self) -> None:
+        """Remember curve_info as it describes the loaded frame.
+
+        A run restores this copy onto curve_info before any step edits the
+        processed copy, so processing never changes it. Only columns of the
+        loaded frame are kept, so a batch load cannot carry an earlier file.
+        Called again after a change outside a run, it keeps each column's
+        loaded entry. A processed curve_info must not overwrite those units.
+        Statistics calculated for the loaded frame are refreshed. A column
+        that has no loaded entry yet is copied from curve_info.
+        """
+        frame = self.current_data if isinstance(getattr(self, 'current_data', None), pd.DataFrame) else None
+        info = self.curve_info if isinstance(getattr(self, 'curve_info', None), dict) else {}
+        previous = self.loaded_curve_info if isinstance(getattr(self, 'loaded_curve_info', None), dict) else {}
+        kept = {}
+        if frame is not None:
+            for name in frame.columns:
+                fresh = info.get(name)
+                old = previous.get(name)
+                fresh = fresh if isinstance(fresh, dict) else None
+                old = old if isinstance(old, dict) else None
+                if old is None:
+                    if fresh is not None:
+                        kept[name] = copy.deepcopy(fresh)
+                    continue
+                merged = copy.deepcopy(old)
+                if fresh is not None:
+                    stats = fresh.get('statistics')
+                    if stats:
+                        merged['statistics'] = copy.deepcopy(stats)
+                    for key in ('curve_type', 'type_confidence', 'description', 'curve_data', 'unit'):
+                        if merged.get(key) in ('', None) and fresh.get(key) not in ('', None):
+                            merged[key] = copy.deepcopy(fresh.get(key))
+                kept[name] = merged
+        self.loaded_curve_info = kept
+
+    def _note_loaded_curve_unit(self, column: str, unit: str, original_unit: str = '') -> None:
+        """Record a unit edited outside a run on the loaded column.
+
+        curve_info is updated too when it still has that loaded name. After a
+        rename the processed record is keyed by the new name, and the loaded
+        record is the one the next run restores.
+        """
+        original = original_unit or ''
+        loaded = getattr(self, 'loaded_curve_info', None)
+        if isinstance(loaded, dict) and isinstance(loaded.get(column), dict):
+            if not original:
+                original = str(loaded[column].get('original_unit', '') or loaded[column].get('unit', '') or '')
+            loaded[column]['unit'] = unit
+            loaded[column]['original_unit'] = original
+        info = getattr(self, 'curve_info', None)
+        if isinstance(info, dict) and isinstance(info.get(column), dict):
+            if not original:
+                original = str(info[column].get('original_unit', '') or info[column].get('unit', '') or '')
+            info[column]['unit'] = unit
+            info[column]['original_unit'] = original
+
     def _snapshot_single_state(self) -> Dict[str, Any]:
         return {
             'current_data': self.current_data.copy() if isinstance(self.current_data, pd.DataFrame) else None,
             'processed_data': self.processed_data.copy() if isinstance(self.processed_data, pd.DataFrame) else None,
             'curve_info': copy.deepcopy(self.curve_info) if isinstance(self.curve_info, dict) else {},
+            'loaded_curve_info': copy.deepcopy(self.loaded_curve_info) if isinstance(getattr(self, 'loaded_curve_info', None), dict) else {},
+            'rename_map': copy.deepcopy(self.rename_map) if isinstance(getattr(self, 'rename_map', None), dict) else {},
             'processing_results': copy.deepcopy(self.processing_results) if isinstance(self.processing_results, dict) else {},
             'original_las_header': self.original_las_header,
             'well_info': copy.deepcopy(self.well_info) if isinstance(self.well_info, dict) else {},
@@ -5130,6 +5188,8 @@ Your feedback contributes to software quality and reliability.
         self.current_data = dataset.get('current_data')
         self.processed_data = dataset.get('processed_data')
         self.curve_info = copy.deepcopy(dataset.get('curve_info', {}))
+        self.loaded_curve_info = copy.deepcopy(dataset.get('loaded_curve_info', {}))
+        self.rename_map = copy.deepcopy(dataset.get('rename_map', {}))
         self.processing_results = copy.deepcopy(dataset.get('processing_results', {}))
         self.original_las_header = dataset.get('original_las_header')
         self.well_info = copy.deepcopy(dataset.get('well_info', {}))
@@ -5175,6 +5235,8 @@ Your feedback contributes to software quality and reliability.
             'current_data': self.current_data.copy() if isinstance(self.current_data, pd.DataFrame) else None,
             'processed_data': self.processed_data.copy() if isinstance(self.processed_data, pd.DataFrame) else None,
             'curve_info': copy.deepcopy(self.curve_info) if isinstance(self.curve_info, dict) else {},
+            'loaded_curve_info': copy.deepcopy(self.loaded_curve_info) if isinstance(getattr(self, 'loaded_curve_info', None), dict) else {},
+            'rename_map': copy.deepcopy(self.rename_map) if isinstance(getattr(self, 'rename_map', None), dict) else {},
             'processing_results': copy.deepcopy(self.processing_results) if isinstance(self.processing_results, dict) else {},
             'original_las_header': self.original_las_header,
             'well_info': copy.deepcopy(self.well_info) if isinstance(self.well_info, dict) else {},
@@ -5392,6 +5454,8 @@ Your feedback contributes to software quality and reliability.
                     self.current_data = df
                     # Identify curves (lightweight)
                     self.analyze_curves()
+                    # The stored well must carry the record that describes this file.
+                    self._keep_loaded_curve_record()
                     # Build dataset
                     wid = self._gen_well_id_from_info(fp)
                     self.well_datasets[wid] = self._dataset_from_current_state(fp)
@@ -5992,6 +6056,8 @@ Your feedback contributes to software quality and reliability.
             self.current_data = None
             self.processed_data = None
             self.curve_info = {}
+            self.loaded_curve_info = {}
+            self.rename_map = {}
             # Load and Load Multiple Files both reset first, so the next file
             # starts from its own step. Switching wells does not come through here.
             self._depth_spacing_user_chosen = False
@@ -6634,8 +6700,9 @@ Your feedback contributes to software quality and reliability.
             ax = self.fig.add_subplot(111)
             self._plot_depth_based_curves(ax, valid_curves, industry_colors)
             
-            # Add professional styling
-            ax.set_ylabel(LABEL_DEPTH_M, fontsize=10, fontweight='bold')
+            # The depth label is the unit just drawn. Keep the weight.
+            ax.yaxis.label.set_fontsize(10)
+            ax.yaxis.label.set_fontweight('bold')
             ax.grid(True, alpha=0.3)
             ax.legend(loc='best', frameon=True, fancybox=False, shadow=False)
             
@@ -6668,9 +6735,11 @@ Your feedback contributes to software quality and reliability.
                 track_ax.grid(True, alpha=0.3)
                 track_ax.legend(loc='best', frameon=True, fancybox=False, shadow=False)
                 
-                # Only show depth labels on the first track
+                # Only show depth labels on the first track. The text is the
+                # unit drawn by _plot_depth_based_curves.
                 if i == 0:
-                    track_ax.set_ylabel(LABEL_DEPTH_M, fontsize=10, fontweight='bold')
+                    track_ax.yaxis.label.set_fontsize(10)
+                    track_ax.yaxis.label.set_fontweight('bold')
                 else:
                     track_ax.set_ylabel('')
         
@@ -6691,8 +6760,20 @@ Your feedback contributes to software quality and reliability.
         # ordinate itself is resolved per curve after the value source is known.
         depth_curve = None
         for curve in curves:
-            curve_type = self.curve_info.get(curve, {}).get('curve_type', '')
-            if 'DEPTH' in curve_type:
+            if self.current_data is not None and curve in self.current_data.columns:
+                entry = self._curve_record_for(self.current_data).get(curve, {})
+            elif self.processed_data is not None and curve in getattr(self.processed_data, 'columns', []):
+                entry = self._curve_record_for(self.processed_data).get(curve, {})
+            else:
+                loaded_name = self._loaded_name_for(curve)
+                if self.current_data is not None and loaded_name in self.current_data.columns:
+                    entry = self._curve_record_for(self.current_data).get(loaded_name, {})
+                else:
+                    entry = {}
+            if not isinstance(entry, dict):
+                entry = {}
+            curve_type = entry.get('curve_type', '')
+            if 'DEPTH' in str(curve_type):
                 depth_curve = curve
                 break
 
@@ -6714,15 +6795,20 @@ Your feedback contributes to software quality and reliability.
                 if hasattr(self, 'processing_results') and self.processing_results and curve in self.processing_results:
                     curve_data = self.processing_results[curve]['final_data']
                     curve_status = 'processed'
-                    depth = self._get_depth_for_frame(self.processed_data)
+                    depth = self._trace_depth(self.processed_data)
                 elif hasattr(self, 'processed_data') and self.processed_data is not None and curve in self.processed_data.columns:
                     curve_data = self.processed_data[curve].values
                     curve_status = 'unprocessed'
-                    depth = self._get_depth_for_frame(self.processed_data)
-                elif hasattr(self, 'current_data') and self.current_data is not None and curve in self.current_data.columns:
-                    curve_data = self.current_data[curve].values
-                    curve_status = 'original'
-                    depth = self._get_depth_for_frame(self.current_data)
+                    depth = self._trace_depth(self.processed_data)
+                elif hasattr(self, 'current_data') and self.current_data is not None:
+                    loaded_name = curve if curve in self.current_data.columns else self._loaded_name_for(curve)
+                    if loaded_name in self.current_data.columns:
+                        curve_data = self.current_data[loaded_name].values
+                        curve_status = 'original'
+                        depth = self._trace_depth(self.current_data)
+                    else:
+                        warnings.warn(f"Curve '{curve}' not found in any data source", UserWarning)
+                        continue
                 else:
                     warnings.warn(f"Curve '{curve}' not found in any data source", UserWarning)
                     continue
@@ -6763,8 +6849,16 @@ Your feedback contributes to software quality and reliability.
                 depth_min = min(depth_min, c_min)
                 depth_max = max(depth_max, c_max)
 
-            curve_type = self.curve_info.get(curve, {}).get('curve_type', '')
+            if curve_status == 'original' and self.current_data is not None:
+                loaded_name = curve if curve in self.current_data.columns else self._loaded_name_for(curve)
+                described = self._curve_record_for(self.current_data).get(loaded_name, {})
+            else:
+                described = self.curve_info.get(curve, {}) if isinstance(self.curve_info, dict) else {}
+            if not isinstance(described, dict):
+                described = {}
+            curve_type = described.get('curve_type', '')
             curve_family = curve_type.split('_')[0] if '_' in curve_type else curve_type
+            described_unit = described.get('unit', '')
 
             # Determine if this curve should use log scale
             use_log_scale = False
@@ -6829,18 +6923,19 @@ Your feedback contributes to software quality and reliability.
             # Add gridlines
             current_ax.grid(True, alpha=0.3, which='both')
 
-            # Set labels
-            unit = self.curve_info.get(curve, {}).get('unit', '')
-            current_ax.set_xlabel(f'{curve} ({unit})')
+            # Set labels. Original traces use the loaded record.
+            current_ax.set_xlabel(f'{curve} ({described_unit})')
 
         # CRITICAL: Set axis limits to ACTUAL data range (once for shared Y-axis).
         # apply_depth_axis encodes downward depth via set_ylim alone; never pair
-        # that with invert_yaxis.
+        # that with invert_yaxis. Original traces were drawn in the processed
+        # copy's depth unit, so the label names that unit.
         if depth_min is not None:
-            label = (
-                f'Depth ({self.curve_info.get(depth_curve, {}).get("unit", "m")})'
-                if depth_curve else 'Depth (index)'
-            )
+            if depth_curve is None:
+                label = 'Depth (index)'
+            else:
+                drawn = self.processed_data if self.processed_data is not None else self.current_data
+                label = self._depth_axis_label_for_frame(drawn)
             self.apply_depth_axis(ax, np.array([depth_min, depth_max]), label=label)
 
         # Optional: draw formation tops and zone shading
@@ -7029,10 +7124,12 @@ Your feedback contributes to software quality and reliability.
         else:
             null_value = -999.25  # Default LAS null value
         
-        # Identify curves by type
+        # Identify curves by type from the record that describes this frame.
+        record = self._curve_record_for(data_source)
         curve_by_type = {}
         for curve in data_source.columns:
-            curve_type = self.curve_info.get(curve, {}).get('curve_type', 'UNKNOWN')
+            entry = record.get(curve, {})
+            curve_type = entry.get('curve_type', 'UNKNOWN') if isinstance(entry, dict) else 'UNKNOWN'
             if curve_type not in curve_by_type:
                 curve_by_type[curve_type] = []
             curve_by_type[curve_type].append(curve)
@@ -7056,14 +7153,14 @@ Your feedback contributes to software quality and reliability.
         depth_curves = curve_by_type.get('DEPTH_MEASURED', []) + curve_by_type.get('DEPTH_TRUE_VERTICAL', [])
         if depth_curves:
             depth = data_source[depth_curves[0]].values
-            depth_unit = self.curve_info.get(depth_curves[0], {}).get('unit', 'm')
+            depth_unit = self._depth_kind_of(data_source)
         else:
             depth = np.arange(len(data_source))
             depth_unit = 'index'
         
         # Shared Y-axis: apply limits once and label only the first track.
         self.apply_depth_axis_shared(
-            axes, depth, label=f'Depth ({depth_unit})')
+            axes, depth, label=self._depth_axis_label(depth_unit))
         
         return axes, depth, depth_unit, curve_by_type, null_value
     
@@ -7636,12 +7733,13 @@ Your feedback contributes to software quality and reliability.
             messagebox.showwarning("Warning", f"Curve '{curve_name}' not found in current data.")
             return
         
-        # Get depth and data
-        depth_curves = [col for col in self.current_data.columns 
-                       if 'DEPTH' in self.curve_info.get(col, {}).get('curve_type', '')]
+        # Get depth and data from the loaded record. This view draws current_data.
+        loaded_record = self._curve_record_for(self.current_data)
+        depth_curves = [col for col in self.current_data.columns
+                       if 'DEPTH' in str(loaded_record.get(col, {}).get('curve_type', '') if isinstance(loaded_record.get(col, {}), dict) else '')]
         if depth_curves:
             depth = self.current_data[depth_curves[0]].values
-            depth_unit = self.curve_info.get(depth_curves[0], {}).get('unit', 'm')
+            depth_unit = self._depth_kind_of(self.current_data)
         else:
             depth = np.arange(len(self.current_data))
             depth_unit = 'index'
@@ -7653,7 +7751,7 @@ Your feedback contributes to software quality and reliability.
         
         # Plot the curve
         curve_color = self._get_industry_color(
-            self.curve_info.get(curve_name, {}).get('curve_type', 'UNKNOWN'),
+            (loaded_record.get(curve_name, {}) if isinstance(loaded_record.get(curve_name, {}), dict) else {}).get('curve_type', 'UNKNOWN'),
             curve_name
         )
         
@@ -7688,9 +7786,10 @@ Your feedback contributes to software quality and reliability.
                 fontsize=9, verticalalignment='top', family='monospace',
                 bbox=dict(boxstyle='round', facecolor='white', alpha=0.9, edgecolor='gray'))
         
-        ax.set_xlabel(f'{curve_name} ({self.curve_info.get(curve_name, {}).get("unit", "UNIT")})', fontsize=11)
+        shown = loaded_record.get(curve_name, {}) if isinstance(loaded_record.get(curve_name, {}), dict) else {}
+        ax.set_xlabel(f'{curve_name} ({shown.get("unit", "UNIT")})', fontsize=11)
         ax.grid(True, alpha=0.3)
-        self.apply_depth_axis(ax, depth, label=f'Depth ({depth_unit})')
+        self.apply_depth_axis(ax, depth, label=self._depth_axis_label(depth_unit))
         ax.legend(loc=LABEL_UPPER_RIGHT, fontsize=10)
         
         self.fig.tight_layout()
@@ -7740,8 +7839,7 @@ Your feedback contributes to software quality and reliability.
         # Use depth for Y-axis if available, otherwise use index
         if depth_curve:
             depth = self.current_data[depth_curve].values
-            depth_unit = 'm'  # Default unit
-            y_label = f'Depth ({depth_unit})'
+            y_label = self._depth_axis_label_for_frame(self.current_data)
         else:
             depth = np.arange(len(curve_data))
             y_label = 'Depth (index)'
@@ -7749,8 +7847,9 @@ Your feedback contributes to software quality and reliability.
         # Create the plot
         ax = self.fig.add_subplot(111)
         
-        # Determine curve type and styling
-        curve_type = self.curve_info.get(curve, {}).get('curve_type', 'UNKNOWN')
+        # Determine curve type and styling from the loaded record.
+        loaded_entry = self._curve_record_for(self.current_data).get(curve, {})
+        curve_type = loaded_entry.get('curve_type', 'UNKNOWN') if isinstance(loaded_entry, dict) else 'UNKNOWN'
         curve_family = curve_type.split('_')[0] if '_' in curve_type else curve_type
         
         # Use industry-standard colors
@@ -7783,8 +7882,9 @@ Your feedback contributes to software quality and reliability.
                     # Fallback to reasonable log bounds
                     ax.set_xlim([min_val * 0.5, np.max(valid_data) * 2])
         
-        # Set labels and title
-        unit = self.curve_info.get(curve, {}).get('unit', '')
+        # Set labels and title. This view draws current_data, so the unit
+        # is the loaded one. After a rename, curve_info is keyed by the new name.
+        unit = loaded_entry.get('unit', '') if isinstance(loaded_entry, dict) else ''
         ax.set_xlabel(f'{curve} ({unit})')
         ax.set_title(f'Unprocessed Data: {curve}', fontsize=14, fontweight='bold')
         
@@ -7881,7 +7981,8 @@ Your feedback contributes to software quality and reliability.
             # Skip if entire curve is NaN
             if np.all(np.isnan(curve_data)):
                 continue
-            curve_type = self.curve_info.get(curve, {}).get('curve_type', 'UNKNOWN')
+            loaded_entry = self._curve_record_for(self.current_data).get(curve, {})
+            curve_type = loaded_entry.get('curve_type', 'UNKNOWN') if isinstance(loaded_entry, dict) else 'UNKNOWN'
             curve_family = curve_type.split('_')[0] if '_' in curve_type else curve_type
             
             # Determine if this curve should use log scale
@@ -7949,14 +8050,13 @@ Your feedback contributes to software quality and reliability.
                 # Add gridlines
                 current_ax.grid(True, alpha=0.3, which='both')
                 
-                # Set labels
-                unit = self.curve_info.get(curve, {}).get('unit', '')
+                # Set labels from the loaded record.
+                unit = loaded_entry.get('unit', '') if isinstance(loaded_entry, dict) else ''
                 current_ax.set_xlabel(f'{curve} ({unit})')
         
         # CRITICAL: Set axis limits to ACTUAL data range (not default range).
         if depth_curve:
-            depth_unit = 'm'  # Default unit
-            label = f'Depth ({depth_unit})'
+            label = self._depth_axis_label_for_frame(self.current_data)
         else:
             label = 'Depth (index)'
         self.apply_depth_axis(ax, depth, label=label)
@@ -8032,8 +8132,15 @@ Your feedback contributes to software quality and reliability.
         self.ensure_figure_exists()
         self.fig.set_size_inches(12, 10)
         
-        # Get curve color from industry standards, or use neutral color
-        curve_info = self.curve_info.get(curve, {})
+        # Get curve color from the record that describes the frame being drawn.
+        data_source = self.processed_data if has_processed else self.current_data
+        record = self._curve_record_for(data_source)
+        lookup = curve
+        if lookup not in record and data_source is self.current_data:
+            lookup = self._loaded_name_for(curve)
+        curve_info = record.get(lookup, {})
+        if not isinstance(curve_info, dict):
+            curve_info = {}
         curve_type = curve_info.get('curve_type', 'UNKNOWN')
         industry_color = curve_info.get('industry_color', '#333333')  # Default to dark gray
         
@@ -8042,18 +8149,17 @@ Your feedback contributes to software quality and reliability.
         
         # Find depth curve if available
         depth_curve = None
-        data_source = self.processed_data if has_processed else self.current_data
         for col in data_source.columns:
-            curve_type_col = self.curve_info.get(col, {}).get('curve_type', '')
-            if 'DEPTH' in curve_type_col:
+            entry = record.get(col, {})
+            curve_type_col = entry.get('curve_type', '') if isinstance(entry, dict) else ''
+            if 'DEPTH' in str(curve_type_col):
                 depth_curve = col
                 break
         
         # Use depth for Y-axis if available, otherwise use index
         if depth_curve:
             depth = data_source[depth_curve].values
-            depth_unit = self.curve_info.get(depth_curve, {}).get('unit', 'm')
-            y_label = f'Depth ({depth_unit})'
+            y_label = self._depth_axis_label_for_frame(data_source)
             # Get actual depth range for proper axis limits
             depth_min, depth_max = self._get_depth_limits(depth)
         else:
@@ -9046,6 +9152,12 @@ Your feedback contributes to software quality and reliability.
             
             # Ensure all curves have statistics calculated
             self.ensure_curve_statistics()
+            # The well stored above was snapshotted before analysis. Carry the
+            # loaded record now that statistics and any percent conversion exist.
+            self._keep_loaded_curve_record()
+            if self.active_well_id and self.active_well_id in self.well_datasets:
+                self.well_datasets[self.active_well_id]['loaded_curve_info'] = copy.deepcopy(self.loaded_curve_info)
+                self.well_datasets[self.active_well_id]['rename_map'] = copy.deepcopy(self.rename_map)
             
             # Automatically update original LAS preview
             self.preview_original_las()
@@ -9095,9 +9207,13 @@ Your feedback contributes to software quality and reliability.
         else:
             raise ValueError(f"Unsupported file format: {ext}")
         self.processed_data = self.current_data.copy() if self.current_data is not None else None
+        # This file has not been renamed. Do not carry the previous file's map
+        # into the dataset stored below.
+        self.rename_map = {}
         # Register the file just loaded as the active dataset before NULL
         # reconciliation. Headless load used to leave active_well_id pointing at a
         # retained well, so reconciliation read the wrong sentinel.
+        well_id = None
         try:
             well_id = self._gen_well_id_from_info(filepath)
             if not isinstance(getattr(self, 'well_datasets', None), dict):
@@ -9119,6 +9235,13 @@ Your feedback contributes to software quality and reliability.
                 self.analyze_curves()
             except Exception as e:
                 self.log_processing(f"analyze_curves after load_data: {e}")
+        # Analysis has filled this file's own columns. The dataset stored
+        # before that still needs the loaded record, and nothing from the
+        # previous file.
+        self._keep_loaded_curve_record()
+        if well_id and isinstance(getattr(self, 'well_datasets', None), dict) and well_id in self.well_datasets:
+            self.well_datasets[well_id]['loaded_curve_info'] = copy.deepcopy(self.loaded_curve_info)
+            self.well_datasets[well_id]['rename_map'] = copy.deepcopy(self.rename_map)
 
 
     
@@ -9764,6 +9887,8 @@ Your feedback contributes to software quality and reliability.
                 
                 # Lightweight handling - no heavy re-identification calls
                 pass
+        # Statistics are part of the record that describes the loaded frame.
+        self._keep_loaded_curve_record()
     
     # Removed heavy methods - back to simple working system
     pass
@@ -9871,8 +9996,15 @@ Your feedback contributes to software quality and reliability.
         self.root.after(0, lambda: self.progress_bar.configure(value=0))
         self.root.after(0, lambda: self.status_label.config(text="Initializing processing..."))
         
-        # Initialize processed data
+        # Initialize processed data. curve_info is put back to the loaded
+        # record before any step adds a default entry or edits a unit, so
+        # this run starts from the file as loaded no matter what the last
+        # run wrote. From here, curve_info describes the processed copy only.
         self.processed_data = self.current_data.copy()
+        self.rename_map = {}
+        loaded = getattr(self, 'loaded_curve_info', None)
+        if isinstance(loaded, dict):
+            self.curve_info = copy.deepcopy(loaded)
         self.processing_results = {}
         self.range_validation_outcomes = []
         
@@ -10205,7 +10337,9 @@ Your feedback contributes to software quality and reliability.
             return
         self._depth_output_setting_default = True
         try:
-            radio.set(self._current_depth_unit())
+            # The default is the loaded well's depth unit, not a unit a
+            # previous run wrote onto the processed copy.
+            radio.set(self._depth_kind_of(self.current_data) if self._depth_kind_of(self.current_data) in ('ft', 'm') else 'm')
         finally:
             self._depth_output_setting_default = False
 
@@ -12333,6 +12467,10 @@ Your feedback contributes to software quality and reliability.
                     except Exception:
                         continue
 
+                # This run's map, including an empty one. Plots use it to find
+                # a renamed curve's original under the loaded name.
+                self.rename_map = dict(rename_map)
+
                 if rename_map:
                     # CRITICAL: Record all curve renames for audit trail
                     if hasattr(self, 'standardization_reporter'):
@@ -12545,7 +12683,16 @@ Your feedback contributes to software quality and reliability.
         try:
             frame = self.processed_data if self.processed_data is not None else self.current_data
             columns = frame.columns if frame is not None else []
-            curve_info = getattr(self, 'curve_info', None) or {}
+            # The processed frame is described by curve_info. The loaded frame
+            # is described by the loaded record. A stand-in that never loaded
+            # has no helper and keeps reading curve_info.
+            reader = getattr(self, '_curve_record_for', None)
+            if callable(reader):
+                curve_info = reader(frame)
+                if not isinstance(curve_info, dict):
+                    curve_info = {}
+            else:
+                curve_info = getattr(self, 'curve_info', None) or {}
             depth_col = None
             for col in columns:
                 ctype = str(curve_info.get(col, {}).get('curve_type', '')).upper()
@@ -12575,7 +12722,13 @@ Your feedback contributes to software quality and reliability.
             tuple: (step or None, 'ft' or 'm' or None, 'header' or 'data' or None)
         """
         frame = self.current_data if self.current_data is not None else self.processed_data
-        curve_info = getattr(self, 'curve_info', None) or {}
+        reader = getattr(self, '_curve_record_for', None)
+        if callable(reader):
+            curve_info = reader(frame)
+            if not isinstance(curve_info, dict):
+                curve_info = {}
+        else:
+            curve_info = getattr(self, 'curve_info', None) or {}
         columns = frame.columns if frame is not None else []
         depth_col = None
         for col in columns:
@@ -14113,25 +14266,36 @@ Your feedback contributes to software quality and reliability.
         """Plot single curve in popup window with original vs processed comparison"""
         ax = fig.add_subplot(111)
         
-        # Check if curve exists in original data
+        # A renamed curve is requested under its processed name. The original
+        # is still in current_data under the loaded name.
+        loaded_name = curve
         if self.current_data is None or curve not in self.current_data.columns:
+            loaded_name = self._loaded_name_for(curve)
+        has_original = (
+            self.current_data is not None and loaded_name in self.current_data.columns
+        )
+        has_processed_curve = (
+            self.processed_data is not None and curve in self.processed_data.columns
+        )
+        if not has_original and not has_processed_curve:
             ax.text(0.5, 0.5, f"Curve '{curve}' not found in data", 
                    ha='center', va='center', fontsize=12)
             return
         
-        # Each trace is drawn against the depth channel of its own frame, because
-        # resampling can leave processed_data on a different grid to current_data.
-        original_depth = self._get_depth_for_frame(self.current_data)
-        
-        # Plot original data
-        original_data = self.current_data[curve].values
-
-        ax.plot(original_data, original_depth, color='red', linewidth=1.5, 
-               alpha=0.7, label='Original', linestyle='-')
+        # The original is drawn against its own depth converted into the
+        # processed copy's unit. current_data is not modified. Resampling can
+        # still leave the two grids on different sample positions.
+        original_data = None
+        original_depth = None
+        if has_original:
+            original_depth = self._trace_depth(self.current_data)
+            original_data = self.current_data[loaded_name].values
+            ax.plot(original_data, original_depth, color='red', linewidth=1.5, 
+                   alpha=0.7, label='Original', linestyle='-')
         
         # Plot processed data if available
-        if (self.processed_data is not None and curve in self.processed_data.columns):
-            processed_depth = self._get_depth_for_frame(self.processed_data)
+        if has_processed_curve:
+            processed_depth = self._trace_depth(self.processed_data)
             processed_data = self.processed_data[curve].values
 
             ax.plot(processed_data, processed_depth, color='blue', linewidth=2.0, 
@@ -14150,11 +14314,13 @@ Your feedback contributes to software quality and reliability.
             status = 'Original (Not Yet Processed)'
         
         # Set proper axis limits based on data range
-        all_data = [original_data]
-        if (self.processed_data is not None and curve in self.processed_data.columns):
+        all_data = []
+        if original_data is not None:
+            all_data.append(original_data)
+        if has_processed_curve:
             all_data.append(self.processed_data[curve].values)
         
-        combined_data = np.concatenate([d[~np.isnan(d)] for d in all_data])
+        combined_data = np.concatenate([d[~np.isnan(d)] for d in all_data]) if all_data else np.array([])
         if len(combined_data) > 0:
             data_min, data_max = np.min(combined_data), np.max(combined_data)
             data_range = data_max - data_min
@@ -14165,8 +14331,8 @@ Your feedback contributes to software quality and reliability.
                 ax.set_xlim(data_min - 1, data_min + 1)
         
         # Highlight gaps in original data
-        gap_mask = np.isnan(original_data)
-        if np.any(gap_mask):
+        gap_mask = np.isnan(original_data) if original_data is not None else np.array([])
+        if len(gap_mask) and np.any(gap_mask):
             gap_indices = np.where(gap_mask)[0]
             if len(gap_indices) > 0:
                 data_min = np.min(combined_data) if len(combined_data) > 0 else 0
@@ -14177,10 +14343,15 @@ Your feedback contributes to software quality and reliability.
                          original_depth[gap_indices], color='orange', s=10, alpha=0.5, 
                          label=LABEL_MISSING_DATA, zorder=1)
         
-        # Set title and labels
-        curve_info = self.curve_info.get(curve, {})
-        curve_type = curve_info.get('curve_type', 'UNKNOWN')
-        unit = curve_info.get('unit', '')
+        # Set title and labels. The original's type comes from the loaded record.
+        if has_original:
+            described = self._curve_record_for(self.current_data).get(loaded_name, {})
+        else:
+            described = self.curve_info.get(curve, {}) if isinstance(self.curve_info, dict) else {}
+        if not isinstance(described, dict):
+            described = {}
+        curve_type = described.get('curve_type', 'UNKNOWN')
+        unit = described.get('unit', '')
         
         ax.set_title(f'{curve} - {curve_type}\nOriginal vs Processed Comparison', 
                     fontsize=14, fontweight='bold')
@@ -14192,13 +14363,20 @@ Your feedback contributes to software quality and reliability.
         # Add grid
         ax.grid(True, alpha=0.3)
         
-        # Span every frame that contributed a trace so a resampled processed
-        # grid cannot clip the original (or the reverse).
-        depth_for_axis = original_depth
-        if (self.processed_data is not None and curve in self.processed_data.columns):
-            depth_for_axis = np.concatenate([
-                original_depth, self._get_depth_for_frame(self.processed_data)])
-        self.apply_depth_axis(ax, depth_for_axis, label=LABEL_DEPTH_M)
+        # Span every trace in the one unit they were drawn in.
+        pieces = []
+        if original_depth is not None:
+            pieces.append(np.asarray(original_depth, dtype=float))
+        if has_processed_curve:
+            pieces.append(np.asarray(processed_depth, dtype=float))
+        depth_for_axis = np.concatenate(pieces) if pieces else np.arange(1)
+        if has_processed_curve:
+            depth_label = self._depth_axis_label_for_frame(self.processed_data)
+        elif has_original:
+            depth_label = self._depth_axis_label_for_frame(self.current_data)
+        else:
+            depth_label = 'Depth (index)'
+        self.apply_depth_axis(ax, depth_for_axis, label=depth_label)
         
         # Add processing statistics if available
         if curve in self.processing_results:
@@ -14224,27 +14402,25 @@ Your feedback contributes to software quality and reliability.
         ax1 = fig.add_subplot(121)
         ax2 = fig.add_subplot(122, sharey=ax1)
         
-        # processing_results arrays are produced from processed_data and share its
-        # grid, while the fallback reads current_data. Depth follows the source
-        # actually used, since the two frames can differ after resampling.
-        processed_depth = self._get_depth_for_frame(self.processed_data)
-        original_depth = self._get_depth_for_frame(self.current_data)
-        
-        # Plot curve 1
-        if curve1 in self.processing_results and 'final_data' in self.processing_results[curve1]:
-            data1, depth1 = self.processing_results[curve1]['final_data'], processed_depth
-        else:
-            data1, depth1 = self.current_data[curve1].values, original_depth
+        # processing_results arrays share the processed grid. A fallback reads
+        # current_data, including a renamed curve under its loaded name, and
+        # draws that depth in the processed copy's unit.
+        def _series(name):
+            results = getattr(self, 'processing_results', None) or {}
+            if name in results and isinstance(results[name], dict) and 'final_data' in results[name]:
+                return results[name]['final_data'], self._trace_depth(self.processed_data)
+            loaded_name = name
+            if self.current_data is None or name not in self.current_data.columns:
+                loaded_name = self._loaded_name_for(name)
+            return self.current_data[loaded_name].values, self._trace_depth(self.current_data)
+
+        data1, depth1 = _series(curve1)
         ax1.plot(data1, depth1, 'b-', linewidth=2)
         ax1.set_title(curve1, fontsize=12, fontweight='bold')
         ax1.set_xlabel(f"{curve1}")
         ax1.grid(True, alpha=0.3)
         
-        # Plot curve 2
-        if curve2 in self.processing_results and 'final_data' in self.processing_results[curve2]:
-            data2, depth2 = self.processing_results[curve2]['final_data'], processed_depth
-        else:
-            data2, depth2 = self.current_data[curve2].values, original_depth
+        data2, depth2 = _series(curve2)
         ax2.plot(data2, depth2, 'r-', linewidth=2)
         ax2.set_title(curve2, fontsize=12, fontweight='bold')
         ax2.set_xlabel(f"{curve2}")
@@ -14252,14 +14428,14 @@ Your feedback contributes to software quality and reliability.
 
         # sharey=ax1 means explicit ylim from depth1 alone would freeze ax2 as
         # well, silently truncating a coarser/shorter/offset second grid.
-        # Match _plot_single_curve_popup: span every frame that contributed a
-        # trace before apply_depth_axis. Limits still go on ax1 only so the
+        # Both depths are in one unit. Limits still go on ax1 only so the
         # shared axis stays inverted via set_ylim, not invert_yaxis.
         depth_for_axis = np.concatenate([
             np.asarray(depth1, dtype=float),
             np.asarray(depth2, dtype=float),
         ])
-        self.apply_depth_axis(ax1, depth_for_axis, label=LABEL_DEPTH_M)
+        drawn = self.processed_data if self.processed_data is not None else self.current_data
+        self.apply_depth_axis(ax1, depth_for_axis, label=self._depth_axis_label_for_frame(drawn))
         
         fig.suptitle(f"Comparison: {curve1} vs {curve2}", fontsize=14, fontweight='bold')
         fig.tight_layout()
@@ -14270,7 +14446,7 @@ Your feedback contributes to software quality and reliability.
         
         if curve in self.processing_results:
             # Both arrays were captured from processed_data and share its grid.
-            depth = self._get_depth_for_frame(self.processed_data)
+            depth = self._trace_depth(self.processed_data)
             # Null sentinels are converted to NaN so matplotlib breaks the line at
             # gaps rather than drawing a spike to -999.25, which would also drag
             # the value-axis autoscale far outside the real measurement range.
@@ -14297,7 +14473,8 @@ Your feedback contributes to software quality and reliability.
         # The depth axis spans the full grid of the frame being plotted. Without
         # this, autoscale collapses onto the interval where the curve happens to
         # hold finite values, hiding where that interval sits in the well.
-        self.apply_depth_axis(ax, depth, label=LABEL_DEPTH_M)
+        drawn = self.processed_data if curve in self.processing_results and self.processed_data is not None else self.current_data
+        self.apply_depth_axis(ax, depth, label=self._depth_axis_label_for_frame(drawn))
 
         ax.set_title(f"Comparison: {curve}", fontsize=14, fontweight='bold')
         ax.set_xlabel(f"{curve}")
@@ -14322,7 +14499,7 @@ Your feedback contributes to software quality and reliability.
                 ax.plot(data, depth, label=curve, linewidth=1.5, alpha=0.8)
         
         ax.set_title("Multi-Curve Display", fontsize=14, fontweight='bold')
-        self.apply_depth_axis(ax, depth, label=LABEL_DEPTH_M)
+        self.apply_depth_axis(ax, depth, label=self._depth_axis_label_for_frame(self.current_data))
         ax.grid(True, alpha=0.3)
         ax.legend(bbox_to_anchor=(1.05, 1), loc=LABEL_UPPER_LEFT)
         fig.tight_layout()
@@ -14352,20 +14529,17 @@ Your feedback contributes to software quality and reliability.
         depth = self._get_depth_for_frame(self.current_data)
         depth_min, depth_max = self._get_depth_limits(depth)
         
-        # Get depth column name for detection
+        # Get depth column name from the loaded record. This view draws current_data.
         depth_column = None
+        loaded_record = self._curve_record_for(self.current_data)
         for col in self.current_data.columns:
-            curve_type = self.curve_info.get(col, {}).get('curve_type', '')
-            if 'DEPTH' in curve_type.upper() or 'DEPT' in col.upper():
+            entry = loaded_record.get(col, {})
+            curve_type = entry.get('curve_type', '') if isinstance(entry, dict) else ''
+            if 'DEPTH' in str(curve_type).upper() or 'DEPT' in col.upper():
                 depth_column = col
                 break
         
-        # Determine depth unit from data or info
-        depth_unit = 'ft'
-        if depth_column and depth_column in self.curve_info:
-            unit_info = self.curve_info[depth_column].get('unit', '').upper()
-            if 'M' in unit_info or 'MET' in unit_info:
-                depth_unit = 'm'
+        depth_unit = self._depth_kind_of(self.current_data) if depth_column else 'index'
         
         # Count curves and gaps
         total_curves = 0
@@ -14400,7 +14574,7 @@ Your feedback contributes to software quality and reliability.
             curves_plotted += 1
         
         # CRITICAL: Set axis limits to ACTUAL data range (not 0-5000 default)
-        self.apply_depth_axis(ax, depth, label=f'Depth ({depth_unit})')
+        self.apply_depth_axis(ax, depth, label=self._depth_axis_label(depth_unit))
         
         # Labels and formatting
         ax.set_xlabel('Curve Values', fontsize=12)
@@ -14477,7 +14651,9 @@ Your feedback contributes to software quality and reliability.
         # track, so plt.colorbar would fall back to gcf() and create a stray
         # pyplot figure that is never released.
         cbar = fig.colorbar(scatter, ax=ax, shrink=0.8)
-        cbar.set_label(LABEL_DEPTH_M, rotation=270, labelpad=20)
+        depth_source = self.processed_data if self.processed_data is not None else self.current_data
+        depth_label = self._depth_axis_label_for_frame(depth_source)
+        cbar.set_label(depth_label, rotation=270, labelpad=20)
         
         # Set proper axis limits
         data_min, data_max = np.nanmin(data[valid_mask]), np.nanmax(data[valid_mask])
@@ -14487,7 +14663,7 @@ Your feedback contributes to software quality and reliability.
         
         ax.set_xlabel(f"{curve} ({self.curve_info.get(curve, {}).get('unit', '')})")
         ax.set_title(f'{curve} vs Depth Scatter Plot', fontsize=14, fontweight='bold')
-        self.apply_depth_axis(ax, depth, label=LABEL_DEPTH_M)
+        self.apply_depth_axis(ax, depth, label=depth_label)
         ax.grid(True, alpha=0.3)
         fig.tight_layout()
     
@@ -14600,7 +14776,7 @@ Your feedback contributes to software quality and reliability.
         result = self.processing_results[curve]
         # The processed trace and its uncertainty band come from processing_results,
         # which shares the processed_data grid.
-        depth = self._get_depth_for_frame(self.processed_data)
+        depth = self._trace_depth(self.processed_data)
         
         # Get processed data and uncertainty estimates
         if 'final_data' in result:
@@ -14615,12 +14791,16 @@ Your feedback contributes to software quality and reliability.
                 ax.fill_betweenx(depth, data - uncertainty, data + uncertainty,
                                alpha=0.3, color='blue', label='±1σ Uncertainty')
             
-            # Add original data for comparison if available. This trace belongs
-            # to current_data, so it needs that frame's own depth reference.
-            if (self.current_data is not None and 
-                curve in self.current_data.columns):
-                original_depth = self._get_depth_for_frame(self.current_data)
-                original_data = self.current_data[curve].values
+            # Add original data for comparison if available. Draw it in the
+            # processed copy's depth unit. A renamed curve is found under its
+            # loaded name. current_data is not modified.
+            loaded_name = curve
+            if self.current_data is None or curve not in self.current_data.columns:
+                loaded_name = self._loaded_name_for(curve)
+            original_depth = None
+            if self.current_data is not None and loaded_name in self.current_data.columns:
+                original_depth = self._trace_depth(self.current_data)
+                original_data = self.current_data[loaded_name].values
                 ax.plot(original_data, original_depth, color='red', alpha=0.7, 
                        linewidth=1, label=f'{curve} (original)')
             
@@ -14633,10 +14813,14 @@ Your feedback contributes to software quality and reliability.
             ax.set_xlabel(f"{curve} ({self.curve_info.get(curve, {}).get('unit', '')})")
             ax.set_title(f'{curve} - Uncertainty Analysis', fontsize=14, fontweight='bold')
             depth_for_axis = depth
-            if (self.current_data is not None and curve in self.current_data.columns):
+            if original_depth is not None:
                 depth_for_axis = np.concatenate([
-                    depth, self._get_depth_for_frame(self.current_data)])
-            self.apply_depth_axis(ax, depth_for_axis, label=LABEL_DEPTH_M)
+                    np.asarray(depth, dtype=float),
+                    np.asarray(original_depth, dtype=float),
+                ])
+            self.apply_depth_axis(
+                ax, depth_for_axis, label=self._depth_axis_label_for_frame(self.processed_data)
+            )
             ax.grid(True, alpha=0.3)
             ax.legend()
         else:
@@ -14773,6 +14957,125 @@ Your feedback contributes to software quality and reliability.
             ax.text(0.5, 0.5, f"Error creating histogram: {str(e)}", 
                    ha='center', va='center', fontsize=12)
     
+    def _curve_record_for(self, frame):
+        """Return the curve record that describes frame.
+
+        current_data is described by the loaded record. processed_data, and
+        any other frame, is described by curve_info. A missing loaded record
+        falls back to curve_info so a stand-in that never loaded still reads
+        the record it was given.
+        """
+        info = self.curve_info if isinstance(getattr(self, 'curve_info', None), dict) else {}
+        if frame is not None and frame is getattr(self, 'current_data', None):
+            loaded = getattr(self, 'loaded_curve_info', None)
+            if isinstance(loaded, dict) and loaded:
+                return loaded
+        return info
+
+    def _loaded_name_for(self, name: str) -> str:
+        """Loaded column for a processed name, using this run's rename map."""
+        mapping = getattr(self, 'rename_map', None)
+        if isinstance(mapping, dict):
+            for old, new in mapping.items():
+                if new == name:
+                    return old
+        return name
+
+    def _depth_kind_of(self, frame) -> str:
+        """'ft', 'm', or 'index' for the depth column of frame.
+
+        A blank or unknown unit stays metres, the same rule as
+        _current_depth_unit. No depth column is 'index'.
+        """
+        if frame is None:
+            return 'index'
+        try:
+            columns = list(frame.columns)
+        except Exception:
+            return 'index'
+        record = self._curve_record_for(frame)
+        for col in columns:
+            entry = record.get(col, {})
+            if not isinstance(entry, dict):
+                entry = {}
+            ctype = str(entry.get('curve_type', '')).upper()
+            if 'DEPTH' in ctype or str(col).upper() in ('DEPT', 'DEPTH', 'MD', 'TVD', 'TVDSS'):
+                kind = _depth_length_kind(entry.get('unit', ''))
+                if kind in ('ft', 'm'):
+                    return kind
+                return 'm'
+        return 'index'
+
+    def _depth_axis_label(self, unit) -> str:
+        """Label for the depth that was drawn.
+
+        Feet and metres are written "Depth (ft)" and "Depth (m)". A missing
+        depth curve keeps the index wording these plots already use. A blank
+        unit is metres.
+        """
+        if unit is None:
+            return 'Depth (index)'
+        text = str(unit).strip()
+        if text.lower() == 'index':
+            return 'Depth (index)'
+        kind = _depth_length_kind(text)
+        if kind == 'ft' or text == 'ft':
+            return 'Depth (ft)'
+        if kind == 'm' or text in ('m', ''):
+            return 'Depth (m)'
+        return 'Depth (index)'
+
+    def _depth_axis_label_for_frame(self, frame) -> str:
+        """Axis label for depth taken from frame, in that frame's own unit."""
+        return self._depth_axis_label(self._depth_kind_of(frame))
+
+    def _depth_values_in_kind(self, frame, kind: str):
+        """Depth of frame expressed in kind, for drawing only.
+
+        frame is not modified. 1 ft = 0.3048 m. Feet that are not being
+        resampled are rounded to 6 decimals, the same rule as the depth-unit
+        choice.
+        """
+        depth = np.asarray(self._get_depth_for_frame(frame), dtype=float)
+        source = self._depth_kind_of(frame)
+        if kind == 'index' or source == 'index' or source == kind:
+            return depth
+        from decimal import Decimal, ROUND_HALF_UP
+        feet = Decimal('0.3048')
+        quantum = Decimal('0.000001')
+        resample_on = hasattr(self, 'resample_var') and bool(self.resample_var.get())
+        round_feet = kind == 'ft' and not resample_on
+        converted = []
+        for value in depth:
+            if not np.isfinite(value):
+                converted.append(np.nan)
+                continue
+            number = Decimal(str(float(value)))
+            if source == 'm' and kind == 'ft':
+                number = number / feet
+            elif source == 'ft' and kind == 'm':
+                number = number * feet
+            else:
+                converted.append(float(value))
+                continue
+            if round_feet:
+                number = number.quantize(quantum, rounding=ROUND_HALF_UP)
+            converted.append(float(number))
+        return np.asarray(converted, dtype=float)
+
+    def _trace_depth(self, frame):
+        """Depth to draw for values from frame, in the processed copy's unit.
+
+        A trace from current_data is converted for drawing only. current_data
+        is not modified. The processed copy is already in that unit.
+        """
+        processed = getattr(self, 'processed_data', None)
+        if frame is getattr(self, 'current_data', None) and processed is not None:
+            target = self._depth_kind_of(processed)
+            if target != 'index':
+                return self._depth_values_in_kind(frame, target)
+        return np.asarray(self._get_depth_for_frame(frame), dtype=float)
+
     def _get_depth_for_frame(self, data_source):
         """Return the depth channel belonging to one specific DataFrame.
 
@@ -14791,10 +15094,12 @@ Your feedback contributes to software quality and reliability.
             if data_source is None:
                 return np.arange(100)  # Fallback if no data
 
-            # Look for depth column
+            # Look for depth column in the record that describes this frame.
+            record = self._curve_record_for(data_source)
             for col in data_source.columns:
-                curve_type = self.curve_info.get(col, {}).get('curve_type', '')
-                if 'DEPTH' in curve_type or col.upper() in ['DEPT', 'DEPTH', 'MD', 'TVD']:
+                entry = record.get(col, {})
+                curve_type = entry.get('curve_type', '') if isinstance(entry, dict) else ''
+                if 'DEPTH' in str(curve_type) or col.upper() in ['DEPT', 'DEPTH', 'MD', 'TVD']:
                     return data_source[col].values
 
             # No depth column found, use index
