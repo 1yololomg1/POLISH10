@@ -466,12 +466,15 @@ class IndustryUnitStandardizer:
                                             factor=factor,
                                             validated=True
                                         )
-                                self.unit_analysis_results['conversions_applied'].append({
+                                entry = {
                                     'curve': curve_name,
                                     'from_unit': current_unit,
                                     'to_unit': target_unit,
                                     'description': conversion_info.get('name', '')
-                                })
+                                }
+                                if 'factor' in conversion_info:
+                                    entry['factor'] = conversion_info['factor']
+                                self.unit_analysis_results['conversions_applied'].append(entry)
                                 if self.app:
                                     self.app.log_processing(f"   {curve_name}: {current_unit} → {target_unit} ({applied_desc})")
                             else:

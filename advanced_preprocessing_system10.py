@@ -11605,7 +11605,16 @@ Your feedback contributes to software quality and reliability.
                 if unit_analysis['conversions_applied']:
                     report.append("\nConversions Applied:")
                     for conv in unit_analysis['conversions_applied']:
-                        report.append(f"  {conv['curve']}: {conv['from_unit']} → {conv['to_unit']} (×{conv['factor']:.4f})")
+                        # A function conversion has no factor. Print the one the
+                        # record carries, or its own description, and invent neither.
+                        line = f"  {conv['curve']}: {conv['from_unit']} → {conv['to_unit']}"
+                        if 'factor' in conv and conv['factor'] is not None:
+                            line += f" (×{conv['factor']:.4f})"
+                        else:
+                            description = conv['description'] if 'description' in conv else ''
+                            if description:
+                                line += f" ({description})"
+                        report.append(line)
                 
                 # Show already standard units
                 if unit_analysis['no_conversion_needed']:

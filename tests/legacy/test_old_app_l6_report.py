@@ -8,20 +8,11 @@ and the report host are the L5 helpers. Nothing here changes the app.
 from __future__ import annotations
 
 import pandas as pd
-import pytest
 
 from tests.legacy import test_old_app_l5 as l5
 from tests.legacy import test_old_app_l5c as l5c
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=KeyError,
-    reason=(
-        "report reads conv['factor'] at 11608; function conversions are "
-        "recorded without it, core/unit_standardization.py 405-406"
-    ),
-)
 def test_report_lists_a_function_conversion():
     """A factor conversion and an apply conversion are both listed.
 
