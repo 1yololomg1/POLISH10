@@ -1,0 +1,102 @@
+{
+  "fixture": "l6_trap_well_partner.las",
+  "sha256": "5f509acd4444176e7f680781d7618429c1a25ba160a0b00e71393083ec25eaeb",
+  "vers": {
+    "text": "2.0"
+  },
+  "wrap": {
+    "text": "NO",
+    "wrapped": false
+  },
+  "null": {
+    "text": "-999.25",
+    "number": -999.25
+  },
+  "strt": {
+    "text": "1500.0000",
+    "unit": "M",
+    "number": 1500.0
+  },
+  "stop": {
+    "text": "1519.5000",
+    "unit": "M",
+    "number": 1519.5
+  },
+  "step": {
+    "text": "0.5000",
+    "unit": "M",
+    "number": 0.5
+  },
+  "null_comparison": {
+    "rel_tol": 1e-06,
+    "abs_tol": 0.0,
+    "rule": "math.isclose(value, null, rel_tol=1e-6, abs_tol=0.0)"
+  },
+  "depth_channel": {
+    "curve_index": 0,
+    "meaning": "LAS index channel, the first curve in the curve section"
+  },
+  "depth_step_count": 40,
+  "curves": [
+    {
+      "index": 0,
+      "mnemonic": "DEPTH",
+      "unit": "M",
+      "description": " Measured depth",
+      "line": "DEPTH.M : Measured depth",
+      "null_count": 0,
+      "first_non_null_depth": 1500.0,
+      "last_non_null_depth": 1519.5,
+      "min_non_null": 1500.0,
+      "max_non_null": 1519.5
+    },
+    {
+      "index": 1,
+      "mnemonic": "RHOZ",
+      "unit": "KG/M3",
+      "description": " Bulk density",
+      "line": "RHOZ.KG/M3 : Bulk density",
+      "null_count": 0,
+      "first_non_null_depth": 1500.0,
+      "last_non_null_depth": 1519.5,
+      "min_non_null": 2410.0324,
+      "max_non_null": 2489.9676
+    },
+    {
+      "index": 2,
+      "mnemonic": "NPOR",
+      "unit": "V/V",
+      "description": " Neutron porosity",
+      "line": "NPOR.V/V : Neutron porosity",
+      "null_count": 0,
+      "first_non_null_depth": 1500.0,
+      "last_non_null_depth": 1519.5,
+      "min_non_null": 0.18,
+      "max_non_null": 0.26
+    },
+    {
+      "index": 3,
+      "mnemonic": "GR",
+      "unit": "API",
+      "description": " Gamma ray",
+      "line": "GR.API : Gamma ray",
+      "null_count": 0,
+      "first_non_null_depth": 1500.0,
+      "last_non_null_depth": 1519.5,
+      "min_non_null": 45.0122,
+      "max_non_null": 74.9878
+    },
+    {
+      "index": 4,
+      "mnemonic": "ILD",
+      "unit": "OHMM",
+      "description": " Deep resistivity",
+      "line": "ILD.OHMM : Deep resistivity",
+      "null_count": 0,
+      "first_non_null_depth": 1500.0,
+      "last_non_null_depth": 1519.5,
+      "min_non_null": 10.0365,
+      "max_non_null": 19.9635
+    }
+  ]
+}
