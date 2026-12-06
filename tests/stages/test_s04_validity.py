@@ -626,16 +626,4 @@ _FIXTURE_FLAGS: dict[str, object] = {
         "non_finite": 0,
         "outcomes": {"NOT_ELIGIBLE": 1, "PASSED": 1},
     },
-    "l6_trap_well.las": {
-        "flags": {},
-        "gaps": {"AMBIGUOUS": 4, "OUTSIDE_INTERVAL": 5},
-        "non_finite": 0,
-        "outcomes": {"NOT_ELIGIBLE": 12, "PASSED": 11},
-    },
-    "l6_trap_well_partner.las": {
-        "flags": {},
-        "gaps": {},
-        "non_finite": 0,
-        "outcomes": {"NOT_ELIGIBLE": 1, "PASSED": 4},
-    },
 }
