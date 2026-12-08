@@ -13772,7 +13772,13 @@ Your feedback contributes to software quality and reliability.
             self.log_processing(f"Error in plot_unprocessed_curves: {e}")
 
     def _plot_unprocessed_curves_on_axis(self, ax, curves, depth_data, y_label):
-        """Helper function to plot unprocessed curves on a specific axis"""
+        """Plot unprocessed curves on one axis.
+
+        Every curve is a solid line. curve_info['quality'] is not a measured
+        score and is not read. A missing-percent annotation is drawn only from
+        statistics, and only when that measured percent is above 50. A curve
+        with no statistics gets no annotation, never a label of 0.
+        """
         # Use industry-standard colors
         industry_colors = PHYSICAL_CONSTANTS.LOG_COLORS
         
@@ -13795,29 +13801,18 @@ Your feedback contributes to software quality and reliability.
             curve_type = entry.get('curve_type', 'UNKNOWN')
             curve_family = curve_type.split('_')[0] if '_' in curve_type else 'UNKNOWN'
             
-            # Determine curve characteristics
+            # Determine curve characteristics. Every curve is a solid line.
             use_log_scale = curve_family in ['RESISTIVITY', 'PERMEABILITY']
-            curve_quality = entry.get('quality', 'UNKNOWN')
             
-            # Determine color and styling based on curve family and quality
+            # Color comes from the curve family. Quality is not a line style.
             if curve_family in industry_colors:
                 color = industry_colors[curve_family]
             else:
                 color = plt.cm.tab10.colors[i % len(plt.cm.tab10.colors)]
             
-            # Adjust line style based on quality
-            if curve_quality == 'Poor':
-                line_style = '--'  # Dashed for poor quality
-                line_width = 1.0
-                alpha = 0.6
-            elif curve_quality == 'Fair':
-                line_style = '-.'  # Dash-dot for fair quality
-                line_width = 1.2
-                alpha = 0.8
-            else:
-                line_style = '-'   # Solid for good/excellent quality
-                line_width = 1.5
-                alpha = 1.0
+            line_style = '-'
+            line_width = 1.5
+            alpha = 1.0
             
             # Create twin axis if needed for different scales
             if i > 0 and use_log_scale != (current_ax.get_xscale() == 'log'):
@@ -13865,9 +13860,15 @@ Your feedback contributes to software quality and reliability.
                     current_ax.plot(valid_data, valid_depth, color=color, linestyle=line_style,
                                   linewidth=line_width, alpha=alpha, label=curve)
                 
-                # Add data quality annotation
-                missing_percent = entry.get('missing_percent', 0)
-                if missing_percent > 50:
+                # The measured missing percent lives in statistics. Above 50
+                # percent, label it. No statistics means no label, never 0.
+                statistics = entry.get('statistics')
+                missing_percent = None
+                if isinstance(statistics, dict) and 'missing_percent' in statistics:
+                    raw_missing = statistics['missing_percent']
+                    if isinstance(raw_missing, (int, float)) and not isinstance(raw_missing, bool):
+                        missing_percent = float(raw_missing)
+                if missing_percent is not None and missing_percent > 50:
                     # Add warning annotation for high missing data
                     mid_point = len(valid_data) // 2
                     if mid_point < len(valid_data):
@@ -13902,7 +13903,12 @@ Your feedback contributes to software quality and reliability.
         ax.set_xlabel('Curve Values')
 
     def plot_curve_quality_overview(self):
-        """Create a comprehensive overview of all curves showing quality and processing status"""
+        """Overview of missing data, processing status, and curve type.
+
+        No quality score is calculated, so the first panel says so instead of
+        charting curve_info['quality']. Missing percent is read from each
+        curve's statistics. A curve with no statistics is left off that panel.
+        """
         if self.current_data is None:
             messagebox.showwarning("Warning", "No data loaded for quality overview")
             return
@@ -13917,22 +13923,27 @@ Your feedback contributes to software quality and reliability.
             # Create a comprehensive quality overview
             axes = self.fig.subplots(2, 2)
             
-            # Get all curve information
+            # Get all curve information. Missing percent is the measured
+            # value in statistics. quality is not read: nothing calculates it.
             curves = list(self.current_data.columns)
-            quality_data = []
-            missing_data = []
+            missing_values = []
+            missing_rows = []
             curve_types = []
             processing_status = []
             
             record = self._curve_record_for(self.current_data)
             if not isinstance(record, dict):
                 record = {}
-            for curve in curves:
+            for index, curve in enumerate(curves):
                 curve_info = record.get(curve, {})
                 if not isinstance(curve_info, dict):
                     curve_info = {}
-                quality_data.append(curve_info.get('quality', 'UNKNOWN'))
-                missing_data.append(curve_info.get('missing_percent', 0))
+                statistics = curve_info.get('statistics')
+                if isinstance(statistics, dict) and 'missing_percent' in statistics:
+                    raw_missing = statistics['missing_percent']
+                    if isinstance(raw_missing, (int, float)) and not isinstance(raw_missing, bool):
+                        missing_values.append(float(raw_missing))
+                        missing_rows.append(index)
                 curve_types.append(curve_info.get('curve_type', 'UNKNOWN'))
                 
                 # Determine processing status
@@ -13941,32 +13952,22 @@ Your feedback contributes to software quality and reliability.
                 else:
                     processing_status.append('Unprocessed')
             
-            # Plot 1: Quality Distribution
+            # Plot 1: no per-curve quality score is calculated.
             ax1 = axes[0, 0]
-            quality_counts = {}
-            for quality in quality_data:
-                quality_counts[quality] = quality_counts.get(quality, 0) + 1
+            ax1.text(
+                0.5, 0.5, "No quality score is calculated for these curves",
+                ha='center', va='center', fontsize=11, transform=ax1.transAxes,
+            )
+            ax1.set_title('Data Quality Distribution', fontweight='bold')
+            ax1.set_axis_off()
             
-            if quality_counts:
-                colors = ['red', 'orange', 'yellow', 'green']
-                wedges, texts, autotexts = ax1.pie(quality_counts.values(), labels=quality_counts.keys(),
-                                                   colors=colors[:len(quality_counts)], autopct='%1.1f%%')
-                ax1.set_title('Data Quality Distribution', fontweight='bold')
-            
-            # Plot 2: Missing Data vs Quality
+            # Plot 2: measured missing percent against the curve's row.
             ax2 = axes[0, 1]
-            quality_colors = {'Poor': 'red', 'Fair': 'orange', 'Good': 'yellow', 'Excellent': 'green'}
-            for quality in set(quality_data):
-                if quality != 'UNKNOWN':
-                    mask = [q == quality for q in quality_data]
-                    ax2.scatter([missing_data[i] for i in range(len(missing_data)) if mask[i]],
-                               [i for i in range(len(missing_data)) if mask[i]],
-                               c=quality_colors.get(quality, 'gray'), label=quality, s=50, alpha=0.7)
-            
+            if missing_values:
+                ax2.scatter(missing_values, missing_rows, c='C0', s=50, alpha=0.7)
             ax2.set_xlabel('Missing Data (%)')
             ax2.set_ylabel('Curve Index')
-            ax2.set_title('Missing Data vs Quality', fontweight='bold')
-            ax2.legend()
+            ax2.set_title('Missing Data by Curve', fontweight='bold')
             ax2.grid(True, alpha=0.3)
             
             # Plot 3: Processing Status

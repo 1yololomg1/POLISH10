@@ -41,26 +41,6 @@ _GAP_NULLS = 6
 
 _MISSING_TEXT = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s*%\s*missing")
 
-_MISSING_XFAIL = pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "analyze_curves (9758) and ensure_curve_statistics (9976) write missing_percent "
-        "inside statistics; plot_unprocessed_curves (13869) and plot_curve_quality_overview "
-        "(13935) read it from the top of the entry, so both views show 0"
-    ),
-)
-
-_QUALITY_XFAIL = pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "plot_unprocessed_curves (13800) and plot_curve_quality_overview (13934) show "
-        "curve_info['quality'], which only the loader (core/well_loaders.py 593 and 912, "
-        "0.8 and 0.5) and the default entries (10192, 10657) write"
-    ),
-)
-
 
 def _load_overview() -> dict:
     """Compile plot_curve_quality_overview the same way the L5 modules compile a view."""
@@ -256,7 +236,6 @@ def _close(host) -> None:
     l5.plt.close("all")
 
 
-@_MISSING_XFAIL
 def test_views_show_the_loaded_columns_missing_percent(tmp_path):
     """A gap of known size is on the loaded column. Both views must show that percent, not 0."""
     path = tmp_path / "gap.las"
@@ -282,7 +261,6 @@ def test_views_show_the_loaded_columns_missing_percent(tmp_path):
         _close(host)
 
 
-@_QUALITY_XFAIL
 def test_views_show_no_unmeasured_quality_score(tmp_path):
     """The loader's quality value is in the record. Neither view may show it, before a run or after one."""
     path = tmp_path / "complete.las"
