@@ -290,7 +290,6 @@ def _assert_records(host, before: dict, well_a: str, file_a: Path) -> None:
     assert Path(str(record["file_path"])).resolve() == file_a.resolve()
 
 
-@_LOST_RUN
 def test_multiple_files_keeps_the_run_when_the_well_is_picked_again(tmp_path):
     """Load Multiple Files, run the first well, Set Active the second, Set Active the first."""
     file_a, file_b = _write_pair(tmp_path)
@@ -312,7 +311,6 @@ def test_multiple_files_keeps_the_run_when_the_well_is_picked_again(tmp_path):
     _assert_records(host, before, well_a, file_a)
 
 
-@_LOST_RUN
 def test_second_load_keeps_the_run_when_the_well_is_picked_again(tmp_path):
     """Load file A, run it, Load file B answering Yes, then Set Active well A."""
     file_a, file_b = _write_pair(tmp_path)

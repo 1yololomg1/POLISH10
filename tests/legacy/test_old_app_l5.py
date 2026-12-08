@@ -45,6 +45,7 @@ _NAMES = (
     "_snapshot_single_state",
     "_apply_dataset_to_single_state",
     "_dataset_from_current_state",
+    "_save_active_well_to_dataset",
     "_gen_well_id_from_info",
     "load_data",
     "_clear_per_file_state",

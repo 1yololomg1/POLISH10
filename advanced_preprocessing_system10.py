@@ -5260,12 +5260,25 @@ Your feedback contributes to software quality and reliability.
         return unique
 
     def _save_active_well_to_dataset(self) -> None:
+        # On screen: this id has a stored record, and the loaded frame is a table.
+        # Anything else is left as stored. A record keeps its own file path,
+        # because Browse has already written the next file into the path box
+        # by the time Load stores the well being left.
         try:
-            if not self.active_well_id:
+            well_id = self.active_well_id
+            datasets = self.well_datasets
+            if not well_id or not isinstance(datasets, dict) or well_id not in datasets:
                 return
-            self.well_datasets[self.active_well_id] = self._dataset_from_current_state(
-                self.file_path_var.get() if hasattr(self, 'file_path_var') else ''
-            )
+            if not isinstance(self.current_data, pd.DataFrame):
+                return
+            record = datasets[well_id]
+            if isinstance(record, dict):
+                file_path = record.get("file_path", "")
+            elif hasattr(self, "file_path_var"):
+                file_path = self.file_path_var.get()
+            else:
+                file_path = ""
+            datasets[well_id] = self._dataset_from_current_state(file_path)
         except (tk.TclError, AttributeError) as file_var_error:
             # UI variable access failed - use empty string and log
             self.handle_ui_error(
@@ -5284,6 +5297,8 @@ Your feedback contributes to software quality and reliability.
             )
 
     def set_active_well(self, well_id: str) -> None:
+        # The well on screen is stored before another record replaces it.
+        self._save_active_well_to_dataset()
         if well_id not in self.well_datasets:
             messagebox.showwarning("Well Selection", f"Well '{well_id}' not found")
             return
@@ -5412,6 +5427,11 @@ Your feedback contributes to software quality and reliability.
             filenames = filedialog.askopenfilenames(title="Select Multiple Data Files", filetypes=filetypes)
             if not filenames:
                 return
+            # Store the well on screen once, then drop its id. The loop puts
+            # each new file on screen while that id would still be active, and
+            # set_active_well would store the last new file under the old name.
+            self._save_active_well_to_dataset()
+            self.active_well_id = None
             # Load each file into datasets without disturbing final active selection until the end
             first_well_id = None
             for fp in filenames:
@@ -9099,6 +9119,9 @@ Your feedback contributes to software quality and reliability.
         filepath = str(validated_path)
         
         try:
+            # Store the well on screen before it is cleared. The path box
+            # already names the file about to be loaded.
+            self._save_active_well_to_dataset()
             # Clear existing data before loading new file with unsaved data check
             if self.reset_application_state(prompt_if_unsaved=True) == False:
                 # User cancelled due to unsaved data
