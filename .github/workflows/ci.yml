@@ -19,6 +19,18 @@ jobs:
           # pointer text and the golden and ingest tests parse that text.
           lfs: true
           persist-credentials: false
+          # Full history. The ui-shell step below asks whether HEAD is on rebuild.
+          fetch-depth: 0
+      - name: Stop ui-shell unless this commit is already on rebuild
+        if: github.ref == 'refs/heads/ui-shell'
+        run: |
+          # `git fetch origin rebuild` writes FETCH_HEAD only. Point the
+          # remote-tracking ref at it, which is what merge-base reads.
+          git fetch origin refs/heads/rebuild:refs/remotes/origin/rebuild
+          if ! git merge-base --is-ancestor HEAD origin/rebuild; then
+            echo "Commit on rebuild and fast-forward ui-shell."
+            exit 1
+          fi
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"

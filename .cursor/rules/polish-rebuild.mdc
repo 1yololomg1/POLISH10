@@ -75,6 +75,9 @@ in code, comments, docs or commit messages.
   15 Sept); follow it. Never pass .las files, anything under tests/fixtures/, or any
   well data to Aikido or any other external tool — source code only.
 
+## Branches
+Every commit goes to rebuild. ui-shell only moves by `git merge --ff-only origin/rebuild`, so the domain expert's branch carries the same code. Never commit on ui-shell.
+
 ## Evidence rules for your report
 - Never claim a file, folder, function, test or result exists unless you listed,
   read or ran it in this task. Paste the command and its output (tail is fine).
