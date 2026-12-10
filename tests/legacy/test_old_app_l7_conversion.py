@@ -25,32 +25,6 @@ _CURVE = "NPOR"
 _PERCENT_ROWS = [[1000.0, 20.0], [1100.0, 30.0], [1200.0, 40.0]]
 _CONVERTED = [0.2, 0.3, 0.4]
 
-_DATA_TAB_XFAIL = pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "analyze_curves (9755-9770) stores min, max, mean and std before the upload "
-        "conversion divides the column by 100 and sets the unit to v/v (2946-2947); "
-        "ensure_curve_statistics (2987) only fills statistics that are missing (9969), "
-        "and _keep_loaded_curve_record (2988) copies those statistics into the loaded "
-        "record (5140-5142); the unclear-unit path does the same (3021-3027); the Data "
-        "tab prints that min and max (10056-10063)"
-    ),
-)
-
-_REPORT_XFAIL = pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "analyze_curves (9755-9770) stores min, max, mean and std before the upload "
-        "conversion divides the column by 100 and sets the unit to v/v (2946-2947); "
-        "ensure_curve_statistics (2987) only fills statistics that are missing (9969), "
-        "and _keep_loaded_curve_record (2988) copies those statistics into the loaded "
-        "record (5140-5142); the unclear-unit path does the same (3021-3027); the "
-        "report prints them as Range and Mean, Std (11510-11511)"
-    ),
-)
-
 
 def _load_converted_porosity(tmp_path: Path):
     """The percent well from the L5c conversion check, with the conversion accepted."""
@@ -94,7 +68,6 @@ def _npor_block(report: str) -> str:
     return report.split(f"CURVE: {_CURVE}", 1)[1].split("\nCURVE:", 1)[0]
 
 
-@_DATA_TAB_XFAIL
 def test_data_tab_shows_the_converted_porosity_range(tmp_path):
     """NPOR is 0.2, 0.3, 0.4 v/v. The Data tab must show that range."""
     host, path = _load_converted_porosity(tmp_path)
@@ -111,7 +84,6 @@ def test_data_tab_shows_the_converted_porosity_range(tmp_path):
     assert rows[0][3] == "0.20 - 0.40"
 
 
-@_REPORT_XFAIL
 def test_report_shows_the_converted_porosity_range_and_mean(tmp_path):
     """NPOR is 0.2, 0.3, 0.4 v/v. The report must show that range and mean."""
     host, path = _load_converted_porosity(tmp_path)

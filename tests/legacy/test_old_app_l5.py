@@ -49,6 +49,7 @@ _NAMES = (
     "_gen_well_id_from_info",
     "load_data",
     "_clear_per_file_state",
+    "_column_statistics",
     "ensure_curve_statistics",
     "_is_porosity_curve",
     "_is_saturation_curve",

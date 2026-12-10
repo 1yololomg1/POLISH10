@@ -5151,21 +5151,29 @@ Your feedback contributes to software quality and reliability.
 
         curve_info is updated too when it still has that loaded name. After a
         rename the processed record is keyed by the new name, and the loaded
-        record is the one the next run restores.
+        record is the one the next run restores. When the column is in
+        current_data, its statistics are rebuilt from those values and written
+        on each of those records.
         """
         original = original_unit or ''
+        frame = getattr(self, 'current_data', None)
+        refresh = isinstance(frame, pd.DataFrame) and column in frame.columns
         loaded = getattr(self, 'loaded_curve_info', None)
         if isinstance(loaded, dict) and isinstance(loaded.get(column), dict):
             if not original:
                 original = str(loaded[column].get('original_unit', '') or loaded[column].get('unit', '') or '')
             loaded[column]['unit'] = unit
             loaded[column]['original_unit'] = original
+            if refresh:
+                loaded[column]['statistics'] = self._column_statistics(column)
         info = getattr(self, 'curve_info', None)
         if isinstance(info, dict) and isinstance(info.get(column), dict):
             if not original:
                 original = str(info[column].get('original_unit', '') or info[column].get('unit', '') or '')
             info[column]['unit'] = unit
             info[column]['original_unit'] = original
+            if refresh:
+                info[column]['statistics'] = self._column_statistics(column)
 
     def _snapshot_single_state(self) -> Dict[str, Any]:
         return {
@@ -9750,17 +9758,8 @@ Your feedback contributes to software quality and reliability.
                     description=description
                 )
             
-            # Calculate statistics
-            data = self.current_data[column].dropna()
-            stats = {
-                'count': len(data),
-                'missing': self.current_data[column].isna().sum(),
-                'missing_percent': (self.current_data[column].isna().sum() / len(self.current_data)) * 100,
-                'min': data.min() if len(data) > 0 else np.nan,
-                'max': data.max() if len(data) > 0 else np.nan,
-                'mean': data.mean() if len(data) > 0 else np.nan,
-                'std': data.std() if len(data) > 0 else np.nan
-            }
+            # Calculate statistics from the values now in the column.
+            stats = self._column_statistics(column)
             
             # Update curve info
             self.curve_info[column].update({
@@ -9931,7 +9930,27 @@ Your feedback contributes to software quality and reliability.
         self.root.wait_window(dialog)
         
         return result
-    
+
+    def _column_statistics(self, column: str) -> dict:
+        """Statistics of one column from the values now in current_data.
+
+        count, missing, missing_percent, min, max, mean and std are the
+        fields ensure_curve_statistics stores. An empty frame has no missing
+        percent. analyze_curves and ensure_curve_statistics both call this.
+        """
+        data = self.current_data[column].dropna()
+        n_rows = len(self.current_data)
+        missing = self.current_data[column].isna().sum()
+        return {
+            'count': len(data),
+            'missing': missing,
+            'missing_percent': (missing / n_rows) * 100 if n_rows else 0.0,
+            'min': data.min() if len(data) > 0 else np.nan,
+            'max': data.max() if len(data) > 0 else np.nan,
+            'mean': data.mean() if len(data) > 0 else np.nan,
+            'std': data.std() if len(data) > 0 else np.nan
+        }
+
     def ensure_curve_statistics(self):
         """Ensure loaded curves have statistics calculated.
 
@@ -9967,19 +9986,7 @@ Your feedback contributes to software quality and reliability.
                 self.loaded_curve_info[column] = entry
 
             if 'statistics' not in entry or not entry['statistics']:
-                data = self.current_data[column].dropna()
-                n_rows = len(self.current_data)
-                missing = self.current_data[column].isna().sum()
-                stats = {
-                    'count': len(data),
-                    'missing': missing,
-                    'missing_percent': (missing / n_rows) * 100 if n_rows else 0.0,
-                    'min': data.min() if len(data) > 0 else np.nan,
-                    'max': data.max() if len(data) > 0 else np.nan,
-                    'mean': data.mean() if len(data) > 0 else np.nan,
-                    'std': data.std() if len(data) > 0 else np.nan
-                }
-                entry['statistics'] = stats
+                entry['statistics'] = self._column_statistics(column)
                 if 'curve_type' not in entry:
                     entry['curve_type'] = 'UNKNOWN'
                 if 'type_confidence' not in entry:
