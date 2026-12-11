@@ -12,7 +12,8 @@ Structure:
 - _shown_missing reads the percent a view drew: the '% missing' text, a bar
   height on the missing-data axis, or that axis's point position.
 - _quality_numbers_shown reads a per-curve quality number a view drew.
-- The two tests are the gap and the unmeasured quality score.
+- The tests are the gap, the unmeasured quality score, and the missing-data
+  row names.
 """
 
 from __future__ import annotations
@@ -294,5 +295,51 @@ def test_views_show_no_unmeasured_quality_score(tmp_path):
             pytest.fail(f"l5._run wrote processing_results for {curve_results}")
         problems.extend(shown("after a run"))
         assert not problems, "a per-curve quality number was shown; " + "; ".join(problems)
+    finally:
+        _close(host)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="Missing Data by Curve labels its rows 0, 1, 2 with the y label Curve Index (13973–13978)",
+)
+def test_missing_data_panel_names_each_plotted_curve(tmp_path):
+    """Each point on Missing Data by Curve sits on a row labelled with that curve.
+
+    The panel is the axis whose x label is Missing Data (%). Its scatter's y
+    offsets are the row positions. The y tick at each of those rows must be
+    the curve at that position in the loaded columns. The points stay on
+    those rows, which the missing-percent test reads.
+    """
+    path = tmp_path / "named.las"
+    _write_gap(path)
+    host = _open_host()
+    try:
+        host.file_path_var.set(str(path))
+        host.load_file()
+        _require_loaded(host, path)
+        figure = _draw(host, "plot_curve_quality_overview", "Missing Data")
+        panel = next((axis for axis in figure.axes if axis.get_xlabel() == "Missing Data (%)"), None)
+        if panel is None:
+            pytest.fail('no axis whose x label is "Missing Data (%)"')
+        offsets = None
+        for collection in panel.collections:
+            raw = np.asarray(collection.get_offsets(), dtype=float)
+            if raw.ndim == 2 and len(raw):
+                offsets = raw
+                break
+        if offsets is None:
+            pytest.fail('the "Missing Data (%)" axis has no scatter')
+        tick_labels = {
+            float(tick): text.get_text()
+            for tick, text in zip(panel.get_yticks(), panel.get_yticklabels())
+        }
+        columns = list(host.current_data.columns)
+        for point in offsets:
+            row = float(point[1])
+            position = int(round(row))
+            assert 0 <= position < len(columns)
+            assert tick_labels.get(row) == columns[position]
     finally:
         _close(host)
