@@ -14,6 +14,7 @@ MAIN CLASS:
 KEY FUNCTIONS:
 - preview_unit_conversions() / apply_unit_standardization(): Plan and apply conversions
 - detect_unit_ambiguities() / show_ambiguity_resolution_dialog(): User clarification
+- _table_spelling(): Declared unit as the conversion table spells it
 - _get_curve_category() / _infer_category_from_unit(): Category resolution
 - _validate_conversion() / _validate_conversion_function(): Factor and round-trip checks
 
@@ -46,10 +47,16 @@ class IndustryUnitStandardizer:
         self.unit_conversions = {
             # Depth conversions
             'depth': {
+                # LAS 2.0 allows M, F and FT. F is feet, not Fahrenheit.
+                'F':      {'factor': 0.3048, 'target': 'M',    'name': 'Feet to meters'},
                 'FT':     {'factor': 0.3048, 'target': 'M',    'name': 'Feet to meters'},
                 'FEET':   {'factor': 0.3048, 'target': 'M',    'name': 'Feet to meters'},
+                'FOOT':   {'factor': 0.3048, 'target': 'M',    'name': 'Feet to meters'},
                 'M':      {'factor': 1.0,    'target': 'M',    'name': 'Meters (standard)'},
-                'METER':  {'factor': 1.0,    'target': 'M',    'name': 'Meters (standard)'}
+                'METER':  {'factor': 1.0,    'target': 'M',    'name': 'Meters (standard)'},
+                'METERS': {'factor': 1.0,    'target': 'M',    'name': 'Meters (standard)'},
+                'METRE':  {'factor': 1.0,    'target': 'M',    'name': 'Meters (standard)'},
+                'METRES': {'factor': 1.0,    'target': 'M',    'name': 'Meters (standard)'},
             },
 
             # Density conversions (bulk density of formations)
@@ -189,7 +196,9 @@ class IndustryUnitStandardizer:
         if hasattr(self.app, 'standardize_units_var'):
             standardize_units_var = self.app.standardize_units_var
         else:
-            standardize_units_var = tk.BooleanVar(value=True)
+            # Off by default, matching the application-level variable. See the
+            # Phase 0 item 2 note in advanced_preprocessing_system10.py.
+            standardize_units_var = tk.BooleanVar(value=False)
             
         ttk.Checkbutton(unit_frame, text="Standardize Units to Industry Standard", 
                        variable=standardize_units_var).pack(anchor='w', pady=5)
@@ -201,19 +210,13 @@ class IndustryUnitStandardizer:
         conversion_frame = ttk.Frame(unit_frame)
         conversion_frame.pack(fill='x', pady=5)
         
-        ttk.Label(conversion_frame, text="Conversion Standard:").pack(anchor='w')
+        # Depth in feet is the Depth unit choice, not a conversion standard.
+        # The variable stays so any later reader of it still finds it.
         self.unit_standard_var = tk.StringVar(value="SI_Modified")
-        
-        unit_standards = [
-            ("SI Modified (Industry Standard)", "SI_Modified"),
-            ("Imperial/API Standard", "Imperial"), 
-            ("Mixed Industry Standard", "Mixed"),
-            ("Keep Original Units", "Original")
-        ]
-        
-        for text, value in unit_standards:
-            ttk.Radiobutton(conversion_frame, text=text, value=value, 
-                           variable=self.unit_standard_var).pack(anchor='w', padx=20, pady=2)
+        ttk.Label(
+            conversion_frame,
+            text="Converts to metric (SI). For depth in feet, use Depth unit above.",
+        ).pack(anchor='w')
         
         # Conversion preview button
         preview_frame = ttk.Frame(unit_frame)
@@ -252,21 +255,23 @@ class IndustryUnitStandardizer:
             self.app.log_processing("=" * 50)
         
         for curve_name in self.app.current_data.columns:
-            # Get current unit from curve info
+            # Get current unit from curve info. Records keep this spelling.
             current_unit = self.app.curve_info.get(curve_name, {}).get('unit', '').upper()
             
             if not current_unit or current_unit == '':
                 self.unit_analysis_results['unknown_units'].append(curve_name)
                 continue
             
-            # Determine curve category, try mnemonic then unit fallback
+            # Determine curve category, try mnemonic then unit fallback.
+            # The table is keyed by its own spelling, not every declared alias.
             curve_category = self._get_curve_category(curve_name)
+            table_unit = self._table_spelling(current_unit)
             
             if curve_category and curve_category in self.unit_conversions:
-                if current_unit in self.unit_conversions[curve_category]:
-                    conversion_info = self.unit_conversions[curve_category][current_unit]
+                if table_unit in self.unit_conversions[curve_category]:
+                    conversion_info = self.unit_conversions[curve_category][table_unit]
                     target_unit = conversion_info['target']
-                    needs_conversion = current_unit != target_unit
+                    needs_conversion = table_unit != target_unit
                     if needs_conversion:
                         planned = {
                             'curve': curve_name,
@@ -282,10 +287,14 @@ class IndustryUnitStandardizer:
                     else:
                         self.unit_analysis_results['no_conversion_needed'].append(f"{curve_name} ({current_unit})")
                 else:
-                    # Attempt fallback: find any category whose units include the current unit
-                    fallback = self._infer_category_from_unit(current_unit)
-                    if fallback and current_unit in self.unit_conversions[fallback]:
-                        conversion_info = self.unit_conversions[fallback][current_unit]
+                    # Attempt fallback: find any category whose units include the current unit.
+                    # A depth curve is not converted as temperature or any other quantity.
+                    if curve_category == 'depth':
+                        fallback = None
+                    else:
+                        fallback = self._infer_category_from_unit(table_unit)
+                    if fallback and table_unit in self.unit_conversions[fallback]:
+                        conversion_info = self.unit_conversions[fallback][table_unit]
                         target_unit = conversion_info['target']
                         self.unit_analysis_results['conversions_planned'].append({
                             'curve': curve_name,
@@ -332,21 +341,23 @@ class IndustryUnitStandardizer:
         # Apply conversions
         for curve_name in self.app.current_data.columns:
             try:
-                # Get current unit
+                # Get current unit. Records keep this spelling.
                 current_unit = self.app.curve_info.get(curve_name, {}).get('unit', '').upper()
                 
                 if not current_unit:
                     continue
                 
-                # Determine curve category (mnemonic first, then unit-based fallback)
+                # Determine curve category (mnemonic first, then unit-based fallback).
+                # The table is keyed by its own spelling, not every declared alias.
                 curve_category = self._get_curve_category(curve_name)
+                table_unit = self._table_spelling(current_unit)
                 
                 if curve_category and curve_category in self.unit_conversions:
-                    if current_unit in self.unit_conversions[curve_category]:
-                        conversion_info = self.unit_conversions[curve_category][current_unit]
+                    if table_unit in self.unit_conversions[curve_category]:
+                        conversion_info = self.unit_conversions[curve_category][table_unit]
                         target_unit = conversion_info['target']
                         
-                        if current_unit != target_unit:
+                        if table_unit != target_unit:
                             original_data = self.app.current_data[curve_name].copy()
                             # Apply conversion either by factor or function
                             if 'apply' in conversion_info:
@@ -413,10 +424,14 @@ class IndustryUnitStandardizer:
                                 if self.app:
                                     self.app.log_processing(f"   {curve_name}: Conversion validation failed")
                     else:
-                        # Fallback attempt by unit membership across categories
-                        fallback = self._infer_category_from_unit(current_unit)
-                        if fallback and current_unit in self.unit_conversions[fallback]:
-                            conversion_info = self.unit_conversions[fallback][current_unit]
+                        # Fallback attempt by unit membership across categories.
+                        # A depth curve is not converted as temperature or any other quantity.
+                        if curve_category == 'depth':
+                            fallback = None
+                        else:
+                            fallback = self._infer_category_from_unit(table_unit)
+                        if fallback and table_unit in self.unit_conversions[fallback]:
+                            conversion_info = self.unit_conversions[fallback][table_unit]
                             target_unit = conversion_info['target']
                             original_data = self.app.current_data[curve_name].copy()
                             if 'apply' in conversion_info:
@@ -456,12 +471,15 @@ class IndustryUnitStandardizer:
                                             factor=factor,
                                             validated=True
                                         )
-                                self.unit_analysis_results['conversions_applied'].append({
+                                entry = {
                                     'curve': curve_name,
                                     'from_unit': current_unit,
                                     'to_unit': target_unit,
                                     'description': conversion_info.get('name', '')
-                                })
+                                }
+                                if 'factor' in conversion_info:
+                                    entry['factor'] = conversion_info['factor']
+                                self.unit_analysis_results['conversions_applied'].append(entry)
                                 if self.app:
                                     self.app.log_processing(f"   {curve_name}: {current_unit} → {target_unit} ({applied_desc})")
                             else:
@@ -536,19 +554,20 @@ class IndustryUnitStandardizer:
         }
         
         for curve_name, info in curve_info.items():
-            unit = info.get('unit', '').upper().strip()
+            declared_unit = info.get('unit', '').upper().strip()
+            table_unit = self._table_spelling(declared_unit)
             
-            if unit in ambiguous_units:
+            if table_unit in ambiguous_units:
                 if curve_name in data.columns:
                     series = pd.to_numeric(data[curve_name], errors='coerce')
                     max_val = float(series.max())
                     
-                    ambig_info = ambiguous_units[unit]
+                    ambig_info = ambiguous_units[table_unit]
                     
                     if max_val > ambig_info['threshold']:
                         ambiguities.append({
                             'curve_name': curve_name,
-                            'unit': unit,
+                            'unit': declared_unit,
                             'issue': ambig_info['description'],
                             'max_value': max_val,
                             'suggested_conversion': ambig_info['conversion_if_above']
@@ -649,6 +668,21 @@ class IndustryUnitStandardizer:
         
         return result
 
+    def _table_spelling(self, unit) -> str:
+        """Declared unit spelled the way the conversion table spells it.
+
+        Strip, then upper-case. US/F is the table's US/FT and G/C3 is the
+        table's G/CC. The match is exact, so F and every other spelling stay
+        as that upper-cased text. Records keep the declared spelling; only
+        a table lookup uses this.
+        """
+        text = '' if unit is None else str(unit).strip().upper()
+        if text == 'US/F':
+            return 'US/FT'
+        if text == 'G/C3':
+            return 'G/CC'
+        return text
+
     def _get_curve_category(self, curve_name):
         """Determine unit category for a curve"""
         curve_upper = curve_name.upper()
@@ -673,7 +707,9 @@ class IndustryUnitStandardizer:
         try:
             unit_upper = ''
             if self.app and hasattr(self.app, 'curve_info') and curve_name in self.app.curve_info:
-                unit_upper = str(self.app.curve_info.get(curve_name, {}).get('unit', '')).upper()
+                unit_upper = self._table_spelling(
+                    self.app.curve_info.get(curve_name, {}).get('unit', '')
+                )
             # Temperature units
             if unit_upper in ['DEGF', 'F', 'DEGC', 'C', 'K']:
                 return 'temperature'
@@ -825,7 +861,7 @@ class IndustryUnitStandardizer:
             if depth_curve and depth_curve in self.app.curve_info:
                 current_unit = self.app.curve_info[depth_curve].get('unit', '').upper()
                 
-                if current_unit == 'M':
+                if current_unit in ('M', 'METER', 'METERS', 'METRE', 'METRES'):
                     # Metric units
                     if hasattr(self.app, 'depth_validation_rules'):
                         self.app.depth_validation_rules = {
@@ -836,7 +872,7 @@ class IndustryUnitStandardizer:
                         self.app.log_processing("   Depth validation updated for metric units")
                         self.unit_analysis_results['depth_validation_updated'] = True
                     
-                elif current_unit == 'FT':
+                elif current_unit in ('F', 'FT', 'FEET', 'FOOT'):
                     # Imperial units  
                     if hasattr(self.app, 'depth_validation_rules'):
                         self.app.depth_validation_rules = {

@@ -65,16 +65,43 @@ class ProcessingTabMixin:
         # Uniformization tab content
         # Standard depth spacing
         ttk.Label(uniformization_tab, text="Standard Depth Spacing:", style='Card.TLabel').pack(anchor='w', padx=10, pady=(10, 5))
+        # Depth is written as metres or feet. Inches are only a way to type the spacing.
+        depth_unit_row = ttk.Frame(uniformization_tab)
+        depth_unit_row.pack(fill='x', padx=10, pady=(0, 4))
+        ttk.Label(depth_unit_row, text="Depth unit:").pack(side='left', padx=(0, 6))
+        self.depth_output_unit_var = tk.StringVar(value='m')
+        ttk.Radiobutton(
+            depth_unit_row, text="Metres", value='m',
+            variable=self.depth_output_unit_var, command=self._on_depth_output_unit_chosen,
+        ).pack(side='left', padx=(0, 8))
+        ttk.Radiobutton(
+            depth_unit_row, text="Feet", value='ft',
+            variable=self.depth_output_unit_var, command=self._on_depth_output_unit_chosen,
+        ).pack(side='left', padx=(0, 16))
+        ttk.Label(depth_unit_row, text="Spacing in:").pack(side='left', padx=(0, 6))
+        self.spacing_unit_var = tk.StringVar(value='m')
+        for _spacing_label, _spacing_value in (('m', 'm'), ('ft', 'ft'), ('in', 'in')):
+            ttk.Radiobutton(
+                depth_unit_row, text=_spacing_label, value=_spacing_value,
+                variable=self.spacing_unit_var, command=self._on_spacing_unit_chosen,
+            ).pack(side='left', padx=(0, 8))
         # Initialize with metric default here as well
         self.depth_spacing_var = tk.DoubleVar(value=0.1)
+        # Presets and the Custom Spacing entry both write this variable, so
+        # both count as a spacing chosen in the window. The file-default path
+        # sets a flag first and is not counted.
+        self.depth_spacing_var.trace_add("write", self._on_depth_spacing_written)
         spacing_frame = ttk.Frame(uniformization_tab)
         spacing_frame.pack(fill='x', pady=5, padx=10)
         
         # Quick preset buttons
         spacing_values = [0.1, 0.25, 0.5, 1.0]
+        self._depth_spacing_preset_buttons = []
         for val in spacing_values:
-            ttk.Radiobutton(spacing_frame, text=f"{val} m", value=val, 
-                           variable=self.depth_spacing_var).pack(side='left', padx=10)
+            btn = ttk.Radiobutton(spacing_frame, text=f"{val} m", value=val, 
+                           variable=self.depth_spacing_var)
+            btn.pack(side='left', padx=10)
+            self._depth_spacing_preset_buttons.append((btn, val))
         
         # Custom depth spacing entry
         custom_spacing_frame = ttk.Frame(uniformization_tab)
@@ -83,25 +110,40 @@ class ProcessingTabMixin:
         ttk.Label(custom_spacing_frame, text="Custom Spacing:").pack(side='left', padx=(0, 5))
         custom_spacing_entry = ttk.Entry(custom_spacing_frame, textvariable=self.depth_spacing_var, width=10)
         custom_spacing_entry.pack(side='left', padx=(0, 5))
-        ttk.Label(custom_spacing_frame, text="meters (affects gap thresholds, filter windows, and resampling)").pack(side='left')
+        self._depth_spacing_unit_caption = ttk.Label(
+            custom_spacing_frame,
+            text="meters (affects gap thresholds, filter windows, and resampling)",
+        )
+        self._depth_spacing_unit_caption.pack(side='left')
         
         # Curve renaming to standard mnemonics
         self.rename_curves_var = tk.BooleanVar(value=True)
         ttk.Checkbutton(uniformization_tab, text="Rename Curves to Standard Mnemonics", 
                        variable=self.rename_curves_var).pack(anchor='w', pady=5, padx=10)
         
-        # Standard null value handling
+        # Standard null value handling (default until a file's LAS NULL is applied on load)
         ttk.Label(uniformization_tab, text="Standard Null Value:", style='Card.TLabel').pack(anchor='w', pady=(10, 5), padx=10)
         self.null_value_var = tk.StringVar(value="-999.25")
-        null_combo = ttk.Combobox(uniformization_tab, textvariable=self.null_value_var, 
-                                 values=["-999.25", "-999", "-9999", "NaN"], 
-                                 state='readonly', width=15)
-        null_combo.pack(anchor='w', pady=5, padx=10)
+        self.null_value_combo = ttk.Combobox(
+            uniformization_tab,
+            textvariable=self.null_value_var,
+            values=["-999.25", "-999", "-9999", "NaN"],
+            state='readonly',
+            width=15,
+        )
+        self.null_value_combo.pack(anchor='w', pady=5, padx=10)
         
         # Standardize units
-        self.standardize_units_var = tk.BooleanVar(value=True)
+        # Off by default: see the Phase 0 item 2 note on the same variable in
+        # advanced_preprocessing_system10.py. Converting units on an imperial well
+        # invalidates the derived depth spacing (C4) and the density range (C1).
+        self.standardize_units_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(uniformization_tab, text="Standardize Units", 
                        variable=self.standardize_units_var).pack(anchor='w', pady=5, padx=10)
+
+        self.resample_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(uniformization_tab, text="Resample to Standard Depth Spacing",
+                       variable=self.resample_var).pack(anchor='w', pady=5, padx=10)
 
         # Move full Units controls into Uniformization section
         try:
@@ -170,10 +212,14 @@ class ProcessingTabMixin:
         
         # Update label when scale or depth spacing changes
         def update_gap_label(*args):
-            pts = self.max_gap_var.get()
-            spacing = self.depth_spacing_var.get()
-            meters = pts * spacing
-            self.gap_size_label.config(text=f"{pts} pts ({meters:.1f} m)")
+            try:
+                pts = self.max_gap_var.get()
+                spacing = self.depth_spacing_var.get()
+                distance = pts * spacing
+                unit = self._current_depth_unit()
+                self.gap_size_label.config(text=f"{pts} pts ({distance:.1f} {unit})")
+            except (tk.TclError, ValueError):
+                self.gap_size_label.config(text="—")
         
         self.max_gap_var.trace_add("write", update_gap_label)
         self.depth_spacing_var.trace_add("write", update_gap_label)
@@ -203,10 +249,14 @@ class ProcessingTabMixin:
         
         # Update physical distance label when threshold or depth spacing changes
         def update_large_gap_physical(*args):
-            pts = self.large_gap_threshold_var.get()
-            spacing = self.depth_spacing_var.get()
-            meters = pts * spacing
-            self.large_gap_physical_label.config(text=f"points ({meters:.1f} m)")
+            try:
+                pts = self.large_gap_threshold_var.get()
+                spacing = self.depth_spacing_var.get()
+                distance = pts * spacing
+                unit = self._current_depth_unit()
+                self.large_gap_physical_label.config(text=f"points ({distance:.1f} {unit})")
+            except (tk.TclError, ValueError):
+                self.large_gap_physical_label.config(text="—")
         
         self.large_gap_threshold_var.trace_add("write", update_large_gap_physical)
         self.depth_spacing_var.trace_add("write", update_large_gap_physical)
@@ -237,10 +287,14 @@ class ProcessingTabMixin:
         
         # Update label when scale or depth spacing changes
         def update_geo_gap_label(*args):
-            pts = self.geological_gap_threshold_var.get()
-            spacing = self.depth_spacing_var.get()
-            meters = pts * spacing
-            self.geo_gap_label.config(text=f"{pts} pts ({meters:.1f} m)")
+            try:
+                pts = self.geological_gap_threshold_var.get()
+                spacing = self.depth_spacing_var.get()
+                distance = pts * spacing
+                unit = self._current_depth_unit()
+                self.geo_gap_label.config(text=f"{pts} pts ({distance:.1f} {unit})")
+            except (tk.TclError, ValueError):
+                self.geo_gap_label.config(text="—")
         
         self.geological_gap_threshold_var.trace_add("write", update_geo_gap_label)
         self.depth_spacing_var.trace_add("write", update_geo_gap_label)
@@ -274,7 +328,7 @@ class ProcessingTabMixin:
         ttk.Checkbutton(advanced_tab, text="Enable Quality Control", 
                        variable=self.qc_enabled_var).pack(anchor='w', pady=5, padx=10)
         
-        self.outlier_detection_var = tk.BooleanVar(value=True)
+        self.outlier_detection_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(advanced_tab, text="Outlier Detection", 
                        variable=self.outlier_detection_var).pack(anchor='w', pady=5, padx=10)
         
