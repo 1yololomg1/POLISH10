@@ -519,7 +519,7 @@ def test_rename_standardize_and_feet_twice():
     assert first == second
     assert first[2]["DEPT"] == "F"
     assert first[3]["DEPT"] == "DEPTH_MEASURED"
-    assert first[2]["RHOB"] == "G/C3"
+    assert first[2]["RHOB"] == "KG/M3"
     assert first[3]["RHOB"] == "DENSITY"
     assert first[2]["NPHI"] == "V/V"
     assert first[3]["NPHI"] == "NEUTRON"

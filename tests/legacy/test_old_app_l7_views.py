@@ -299,11 +299,6 @@ def test_views_show_no_unmeasured_quality_score(tmp_path):
         _close(host)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Missing Data by Curve labels its rows 0, 1, 2 with the y label Curve Index (13973–13978)",
-)
 def test_missing_data_panel_names_each_plotted_curve(tmp_path):
     """Each point on Missing Data by Curve sits on a row labelled with that curve.
 

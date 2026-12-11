@@ -13969,11 +13969,13 @@ Your feedback contributes to software quality and reliability.
             ax1.set_axis_off()
             
             # Plot 2: measured missing percent against the curve's row.
+            # The point stays on that row. The row's tick is the curve's name.
             ax2 = axes[0, 1]
             if missing_values:
                 ax2.scatter(missing_values, missing_rows, c='C0', s=50, alpha=0.7)
+                ax2.set_yticks(missing_rows)
+                ax2.set_yticklabels([curves[row] for row in missing_rows])
             ax2.set_xlabel('Missing Data (%)')
-            ax2.set_ylabel('Curve Index')
             ax2.set_title('Missing Data by Curve', fontweight='bold')
             ax2.grid(True, alpha=0.3)
             
@@ -15231,7 +15233,7 @@ Your feedback contributes to software quality and reliability.
         table = getattr(standardizer, 'unit_conversions', None)
         if not isinstance(table, dict):
             return None
-        source = '' if from_unit is None else str(from_unit).strip().upper()
+        source = standardizer._table_spelling(from_unit)
         target = '' if to_unit is None else str(to_unit).strip().upper()
         if not source or not target or source == target:
             return None

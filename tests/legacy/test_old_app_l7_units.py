@@ -69,14 +69,6 @@ def _converted_popup(host, curve: str):
         l5.plt.close(figure)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "US/F is absent from the sonic table (129–130); the declared spelling "
-        "is looked up at 258, 342, 552, 689 and 15234"
-    ),
-)
 def test_us_f_converts_like_us_ft_and_keeps_the_declared_spelling():
     """DT in US/F comes out like DT in US/FT, and the record still says US/F.
 
@@ -113,14 +105,6 @@ def test_us_f_converts_like_us_ft_and_keeps_the_declared_spelling():
     assert np.allclose(alias_popup[1], table_popup[1])
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "G/C3 is absent from the density table (63–64); the declared spelling "
-        "is looked up at 258, 342, 552, 689 and 15234"
-    ),
-)
 def test_g_c3_converts_like_g_cc_and_keeps_the_declared_spelling():
     """RHOB in G/C3 comes out like RHOB in G/CC, and the record still says G/C3.
 
