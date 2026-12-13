@@ -239,14 +239,6 @@ def _close(host) -> None:
     l5.plt.close("all")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "plot_quality_metrics (13429-13440) calls cleanup_visualization (3688-3694), "
-        "so host.fig is None when update_visualization embeds (6510-6521)"
-    ),
-)
 def test_embedded_quality_metrics_keeps_the_figure_it_drew():
     """Quality metrics for GR, embedded, through the button.
 
@@ -270,14 +262,6 @@ def test_embedded_quality_metrics_keeps_the_figure_it_drew():
         _close(host)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "_validate_visualization_prerequisites (6623-6628) sends RHOZ to "
-        "_visualize_unprocessed_data (6449-6452), titled Unprocessed Data: RHOZ (7926)"
-    ),
-)
 def test_renamed_curve_draws_the_processed_uncertainty_view():
     """Uncertainty for the file name RHOZ, embedded, through the button.
 

@@ -6620,11 +6620,13 @@ Your feedback contributes to software quality and reliability.
         if not curve:
             return {'valid': False, 'message': "No curve selected for visualization"}
         
-        # Check if curve exists in either processed_data or current_data
+        # The picker shows the file's names. Match the processed name in
+        # processed_data, otherwise the loaded name in current_data.
+        loaded_name, processed_name = self._names_for_picked_curve(curve)
         data_source = None
-        if self.processed_data is not None and curve in self.processed_data.columns:
+        if self.processed_data is not None and processed_name in self.processed_data.columns:
             data_source = 'processed_data'
-        elif self.current_data is not None and curve in self.current_data.columns:
+        elif self.current_data is not None and loaded_name in self.current_data.columns:
             data_source = 'current_data'
         else:
             return {'valid': False, 'message': f"Selected curve '{curve}' not found in available data"}
@@ -13425,20 +13427,7 @@ Your feedback contributes to software quality and reliability.
             
             # Apply proper spacing for quality metrics display
             self.fig.tight_layout()
-            
-            # Create canvas if not embedded
-            if hasattr(self, 'viz_content') and self.viz_content:
-                self.cleanup_visualization()
-                self.canvas = FigureCanvasTkAgg(self.fig, self.viz_content)
-                self.canvas.draw()
-                
-                if NavigationToolbar2Tk:
-                    toolbar = NavigationToolbar2Tk(self.canvas, self.viz_content)
-                    toolbar.update()
-                    toolbar.pack(side='top', fill='x')
-                
-                self.canvas.get_tk_widget().pack(side='bottom', fill='both', expand=True)
-            
+
             self.log_processing(f"Quality metrics visualization created: {curve}")
             
         except Exception as e:
