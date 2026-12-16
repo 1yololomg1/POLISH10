@@ -774,7 +774,7 @@ def test_filling_a_reserved_region_does_not_move_the_tracks(window, app, tmp_pat
     window.show()
     app.processEvents()
     before = window.tracks.geometry()
-    for region in (window.coverage, window.detail_record, window.export_review):
+    for region in (window.detail_record, window.export_review):
         size = region.size()
         layout = region.layout()
         taken = layout.takeAt(0)

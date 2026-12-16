@@ -24,6 +24,9 @@ SOURCE = "core/curve_identification.py industry_color (legacy LAS Visualizer tab
 
 NO_FAMILY_COLOUR = "#808080"
 
+# A stack has no single identity, so it is not drawn in any one curve's colour (D72, D104).
+STACK_COLOUR = "#C8C8C8"
+
 FAMILY_COLOURS: dict[str, str] = {
     "RESISTIVITY_DEEP": "#FF0000",
     "RESISTIVITY_MEDIUM": "#FF4444",

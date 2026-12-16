@@ -1,18 +1,21 @@
-"""Main window: fixed regions around one depth view. D71, D81, D83, D100, UXC5, C6.
+"""Main window: fixed regions around one depth view. D71, D81, D83, D100, D104, UXC5, UXC6, C6.
 
-Regions, each with its space reserved from the start: stage rail; coverage
-track (reserved, empty until OD-25 is decided); depth-axis and curve results;
-log tracks; hover readout; findings queue; detail/record pane (reserved);
-export review (reserved, empty). Showing or hiding the queue does not change
-the geometry of the depth view. Filling a reserved region later does not
-either: each one has a fixed size and a one-line note until it is built.
+Regions, each with its space reserved from the start: stage rail; depth-axis
+and curve results; the coverage strip to the left of the log tracks; hover
+readout; findings queue; detail/record pane (reserved); export review
+(reserved, empty). The strip is 200 px wide and shares the tracks' height, so
+the tracks gain the height the old coverage band used. Showing or hiding the
+queue does not change the geometry of the depth view. Filling a reserved
+region later does not either: each one has a fixed size and a one-line note
+until it is built.
 
 Opening a file runs Stages 0-4 and alters nothing (C6). Track selection,
-zoom, pan, and panel visibility are presentation only and call no engine
-function that changes analytical state (UXC5). No visual language for
-provenance states is invented here: a track is a plain line with gaps where
-samples are absent (C7.4), and the hover readout states the sample status in
-words (D100). The code stays on the tooltip. Keys come from polish_ui.keymap.
+zoom, pan, panel visibility, and the coverage arrangement are presentation
+only and call no engine function that changes analytical state (UXC5). A
+track is a plain line with gaps where samples are absent (C7.4), and the
+hover readout states the sample status in words (D100). The coverage strip
+is full-well truth only: measured, gap, not logged, and whether the row was
+changed (D104, UXC6). The code stays on the tooltip. Keys come from polish_ui.keymap.
 Recording saves the decision and does not run the well; Re-run runs it once.
 After a record, the rail, the findings, the depth view and the impact summary
 show what is out of date (D102, D103, UXC3). Re-run and opening a file clear
@@ -32,6 +35,7 @@ from polish.model.states import BlockType, StageStatus, UserAction
 from polish.model.words import words
 from polish.render import annotate, hit_test
 from polish_ui import wording
+from polish_ui.coverage import CoverageStrip
 from polish_ui.curve_colours import curve_colour
 from polish_ui.keymap import BINDINGS, overlay_text, sequence_for
 from polish_ui.loading import (
@@ -50,7 +54,7 @@ from polish_ui.loading import (
 from polish_ui.queue_panel import QueuePanel, usable_actions
 from polish_ui.theme import (
     AXIS_COLOUR,
-    COVERAGE_HEIGHT,
+    COVERAGE_WIDTH,
     CURVE_WIDTH,
     DETAIL_HEIGHT,
     EXPORT_HEIGHT,
@@ -347,10 +351,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.rail.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.SingleSelection)
         self.rail.currentItemChanged.connect(self._rail_stage_chosen)
 
-        self.coverage = _reserved(
-            "Coverage track: Not built yet (P19 waits on the visual design, OD-25).",
-            COVERAGE_HEIGHT,
-        )
+        self.coverage = CoverageStrip()
+        self.coverage.setFixedWidth(COVERAGE_WIDTH)
+        self.coverage.hovered.connect(self._show_coverage_readout)
+        self.coverage.clicked.connect(self._centre_tracks)
         self.depth_summary = QtWidgets.QLabel("")
         self.depth_summary.setWordWrap(True)
         self.depth_summary.setFixedHeight(64)
@@ -397,12 +401,18 @@ class MainWindow(QtWidgets.QMainWindow):
         region.addWidget(self.queue, 1)
         region.addWidget(self.detail_record)
 
+        track_row = QtWidgets.QWidget()
+        row = QtWidgets.QHBoxLayout(track_row)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(0)
+        row.addWidget(self.coverage)
+        row.addWidget(self.tracks, 1)
+
         middle = QtWidgets.QVBoxLayout()
         middle.addWidget(self.headline)
-        middle.addWidget(self.coverage)
         middle.addWidget(self.depth_summary)
         middle.addWidget(self.table)
-        middle.addWidget(self.tracks, 1)
+        middle.addWidget(track_row, 1)
         middle.addWidget(self.readout)
         middle.addWidget(self.export_review)
 
@@ -425,7 +435,11 @@ class MainWindow(QtWidgets.QMainWindow):
         file_menu = self.menuBar().addMenu("File")
         file_menu.addAction(open_action)
         file_menu.addAction(self.rerun_action)
-        self.menuBar().addMenu("View").addAction(self.queue_action)
+        view_menu = self.menuBar().addMenu("View")
+        view_menu.addAction(self.queue_action)
+        self.reset_coverage = QtGui.QAction("Reset coverage columns", self)
+        self.reset_coverage.triggered.connect(self.coverage.reset_columns)
+        view_menu.addAction(self.reset_coverage)
         self.statusBar().showMessage("")
         self._keymap_overlay = _KeymapOverlay(central)
         self._keymap_overlay.hide()
@@ -553,6 +567,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._view_stale = frozenset()
         self._depth_plain = "Depth axis: not run."
         self.tracks_stale.hide()
+        self.coverage.show_unavailable()
+        self.coverage.set_out_of_date(False)
         self.queue.set_pending_count(0)
         self._set_rerun_enabled(False)
         self._stage_lines = {}
@@ -596,6 +612,10 @@ class MainWindow(QtWidgets.QMainWindow):
         else:
             self._stamp = None
             self.queue.set_items((), None, curves)
+        if result.run is not None:
+            self.coverage.show_run(result.run)
+        else:
+            self.coverage.show_unavailable()
         self._draw_tracks()
         self._paint_view()
         self.queue.tree.setFocus()
@@ -828,8 +848,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self._draw_tracks()
 
     def _draw_tracks(self) -> None:
-        self.tracks.clear()
         self._plots = []
+        self.tracks.clear()
         self.tracks_note.hide()
         run = None if self._result is None else self._result.run
         # Tracks are a Stage 1 view. A file that stopped earlier is not drawn,
@@ -839,8 +859,10 @@ class MainWindow(QtWidgets.QMainWindow):
             if self._result is not None:
                 self.tracks_note.setGeometry(self.tracks.rect())
                 self.tracks_note.show()
+            self._bind_coverage_frame()
             return
         if run.ingest.dataset is None:
+            self._bind_coverage_frame()
             return
         dataset = run.ingest.dataset
         depths = dataset.grid.values
@@ -885,6 +907,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.tracks.ci.layout.setColumnStretchFactor(position, 1)
             self.tracks.ci.layout.setColumnPreferredWidth(position, TRACK_WIDTH)
             self._plots.append((plot, column))
+        self._bind_coverage_frame()
 
     def _family_of(self, column: int) -> str | None:
         """Stage 2's family for ``column``, or None when Stage 2 gave none."""
@@ -1273,6 +1296,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tracks_stale.setVisible(0 in stale)
         if 0 in stale:
             self._place_tracks_stale()
+        self.coverage.set_out_of_date(0 in stale)
 
     def _place_tracks_stale(self) -> None:
         """Keep the out-of-date line at the top of the tracks area. D103."""
@@ -1340,6 +1364,44 @@ class MainWindow(QtWidgets.QMainWindow):
         else:
             target = min(count - 1, max(0, current + delta))
         self.rail.setCurrentRow(target)
+
+    def _show_coverage_readout(self, text: str, tip: str) -> None:
+        """The strip's hover sentence. The codes stay on the tooltip. D100, D104."""
+
+        self.readout.setText(text)
+        self.readout.setToolTip(tip)
+
+    def _centre_tracks(self, depth: float) -> None:
+        """Centre every track on ``depth``, keeping the span. Presentation only. D104, UXC5.
+
+        With no tracks shown this does nothing, and the strip draws no frame.
+        """
+
+        if not self._plots:
+            return
+        for plot, _column in self._plots:
+            span = float(plot.getViewBox().viewRect().height())
+            if span <= 0:
+                return
+            half = span / 2.0
+            plot.setYRange(depth - half, depth + half, padding=0)
+
+    def _bind_coverage_frame(self) -> None:
+        """The strip's frame follows the tracks' depth range. D104."""
+
+        if not self._plots:
+            self.coverage.set_shown_depths(None)
+            return
+        box = self._plots[0][0].getViewBox()
+        box.sigYRangeChanged.connect(self._on_track_range)
+        self._on_track_range()
+
+    def _on_track_range(self, *_args: object) -> None:
+        if not self._plots:
+            self.coverage.set_shown_depths(None)
+            return
+        rect = self._plots[0][0].getViewBox().viewRect()
+        self.coverage.set_shown_depths(float(min(rect.top(), rect.bottom())), float(max(rect.top(), rect.bottom())))
 
     def _zoom_depth(self, factor: float) -> None:
         """Zoom every track about the centre of its view. Presentation only. UXC5, D100."""

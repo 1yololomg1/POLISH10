@@ -1,11 +1,12 @@
-"""Plain style constants for the shell. P18.7, UXC5.
+"""Plain style constants for the shell. P18.7, UXC5, D104.
 
 Colour encodes curve identity only, and only through curve_colours.py (D72).
-Nothing here is a visual language for provenance states (OD-25 is open).
-Region heights are a layout choice (P18.1): the coverage track and the export
-review grew by the same amount the curve table shrank, so at 1500x900 the
-log tracks stay the height they had when those two regions were one line each.
-The detail/record pane is in the queue column, so it does not take track height.
+A stack has no single curve colour; that grey is STACK_COLOUR (D72, D104).
+The coverage strip is COVERAGE_WIDTH wide and sits in one row with the log
+tracks, so the tracks gain the height the old coverage band used.
+TABLE_HEIGHT stays 138. COVERAGE_HEADER is the strip's header band. The
+legend and the horizontal scrollbar keep their own heights, and the scrollbar
+is reserved so the drawing area does not change height when the columns scroll.
 """
 
 from __future__ import annotations
@@ -20,9 +21,14 @@ AXIS_COLOUR = "#000000"
 RAIL_WIDTH = 210
 QUEUE_WIDTH = 440
 
-# Heights at which later contents can be swapped without moving the tracks.
-COVERAGE_HEIGHT = 72
+# The curve table stays at this height. The coverage strip is beside the
+# tracks, not above the table, so this number does not depend on the strip.
+TABLE_HEIGHT = 138
 EXPORT_HEIGHT = 72
 DETAIL_HEIGHT = 200
-# 230 minus the coverage growth (72 - 26) and the export growth (72 - 26).
-TABLE_HEIGHT = 138
+
+# Coverage strip. It shares the tracks' row and does not take table height.
+COVERAGE_WIDTH = 200
+COVERAGE_HEADER = 64
+COVERAGE_GUTTER = 3
+COVERAGE_MIN_COLUMN = 12

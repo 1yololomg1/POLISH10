@@ -15,6 +15,8 @@ numpy comparisons, not a Python loop per flag (P17.6).
 
 Structure
 ---------
+depth_pixels
+    The one depth-to-pixel mapping. bin_curve and the coverage strip both use it.
 PixelBins
     Minimum and maximum of the measured samples in each pixel, plus flags.
 bin_curve
@@ -49,6 +51,45 @@ _ABSENT = _CODE[SampleStatus.ABSENT]
 _CREATED = _CODE[SampleStatus.CREATED]
 _CHANGED = _CODE[SampleStatus.CHANGED]
 _RESAMPLED = _CODE[SampleStatus.RESAMPLED]
+
+
+def depth_pixels(
+    depths: numpy.ndarray,
+    depth_top: float,
+    depth_bottom: float,
+    pixel_count: int,
+) -> tuple[numpy.ndarray, numpy.ndarray]:
+    """Pixel index of each depth inside the window. D74, C7.2.
+
+    This is the only depth-to-pixel mapping. ``bin_curve`` and the coverage
+    strip both call it, so a row is never placed by a second formula.
+
+    A depth is inside when it is between the two ends, both ends included.
+    Its pixel is ``(depth - top) / (bottom - top) * pixel_count``, and the
+    bottom depth lands on the last pixel.
+
+    Parameters
+    ----------
+    depths:
+        One-dimensional depths. The caller has already required them finite
+        and strictly ascending when that is the contract.
+    depth_top, depth_bottom:
+        The window. ``depth_bottom`` is greater than ``depth_top``.
+    pixel_count:
+        Number of pixels, at least 1.
+
+    Returns
+    -------
+    inside:
+        True for each depth that falls in the window.
+    pixel:
+        Integer pixel index for each inside depth, in the same order.
+    """
+
+    inside = (depths >= depth_top) & (depths <= depth_bottom)
+    position = (depths[inside] - depth_top) / (depth_bottom - depth_top) * pixel_count
+    pixel = numpy.minimum(position.astype(numpy.int64), pixel_count - 1)
+    return inside, pixel
 
 
 @dataclass(frozen=True, eq=False)
@@ -144,9 +185,7 @@ def bin_curve(
     changed = codes == _CHANGED
     resampled = codes == _RESAMPLED
 
-    inside = (depth_array >= top) & (depth_array <= bottom)
-    position = (depth_array[inside] - top) / (bottom - top) * pixel_count
-    pixel = numpy.minimum(position.astype(numpy.int64), pixel_count - 1)
+    inside, pixel = depth_pixels(depth_array, top, bottom, pixel_count)
 
     counts = numpy.bincount(pixel, minlength=pixel_count)
     absent_counts = numpy.bincount(pixel, weights=absent[inside], minlength=pixel_count)

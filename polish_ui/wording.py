@@ -8,7 +8,7 @@ for a code.
 
 from __future__ import annotations
 
-from polish.model.states import BlockType, IssueDisposition, UserAction
+from polish.model.states import BlockType, GapClass, IssueDisposition, SampleStatus, UserAction
 from polish.model.words import STAGE_NAMES, structural_sentence, validation_wording, words
 
 __all__ = [
@@ -24,6 +24,18 @@ __all__ = [
     "structural_sentence",
     "validation_wording",
     "words",
+    "COVERAGE_NOT_RUN",
+    "NO_CURVE_OF_THAT_KIND",
+    "NO_WATER_SATURATION_FAMILY",
+    "COVERAGE_DETAIL",
+    "NO_FAMILY",
+    "FAMILY_NAME_NOT_IN_THE_TABLE",
+    "other_header",
+    "stack_header",
+    "coverage_legend",
+    "coverage_hover",
+    "coverage_gap_names",
+    "curve_header_tip",
 ]
 
 
@@ -158,3 +170,74 @@ def strip_count(members: int, identified: int) -> str:
 
     staying = members - identified
     return f"{members} curves: stripping identifies {identified}; {staying} stay not identified."
+
+
+# Coverage strip sentences. State names inside them are glossary words (D100, D104).
+COVERAGE_NOT_RUN = "No coverage: validity did not run."
+NO_CURVE_OF_THAT_KIND = "No curve of that kind is in the file."
+NO_WATER_SATURATION_FAMILY = "POLISH has no water-saturation family yet, so it cannot find Sw."
+COVERAGE_DETAIL = "Invalid values and other detail are in the hover readout of the log tracks."
+NO_FAMILY = "No family"
+FAMILY_NAME_NOT_IN_THE_TABLE = "The family name is not in the table."
+
+
+def other_header(count: int) -> str:
+    """The opening stack's header. D104."""
+
+    return f"Other {count}"
+
+
+def stack_header(count: int) -> str:
+    """Header of a stack the user made. D104."""
+
+    return f"{count} curves"
+
+
+def coverage_legend() -> str:
+    """The full-well legend. Each state it names is glossary words. D100, D104, UXC6.
+
+    The body does not separate created, changed, resampled, and invalid.
+    The last sentence says where that detail is.
+    """
+
+    gap_names = ", ".join(
+        words(item) for item in (GapClass.AMBIGUOUS, GapClass.DROPOUT, GapClass.TOOL_ABSENCE_EVIDENCED)
+    )
+    changed_names = ", ".join(
+        words(item) for item in (SampleStatus.CREATED, SampleStatus.CHANGED, SampleStatus.RESAMPLED)
+    )
+    return (
+        f"{words(SampleStatus.MEASURED)}: solid in the curve colour. "
+        f"{gap_names}: diagonal lines. "
+        f"{words(GapClass.OUTSIDE_INTERVAL)}: blank. "
+        f"{changed_names}: black edge. "
+        f"{COVERAGE_DETAIL}"
+    )
+
+
+def coverage_hover(name: str, depth: str, unit: str, states: str) -> str:
+    """The curve or the stack, the depth, and the state words. D100, D104."""
+
+    place = f"depth {depth}"
+    if unit:
+        place = f"{place} {unit}"
+    return f"{name}, {place}, {states}"
+
+
+def coverage_gap_names(names: tuple[str, ...]) -> str:
+    """Members with a gap at one row: five names, then how many remain. D104."""
+
+    if not names:
+        return ""
+    shown = names[:5]
+    rest = len(names) - len(shown)
+    listed = ", ".join(shown)
+    if rest:
+        return f"{listed} and {rest} more"
+    return listed
+
+
+def curve_header_tip(mnemonic: str, slot: str, family_words: str) -> str:
+    """Full mnemonic, slot name, and family words. D104."""
+
+    return f"{mnemonic}\n{slot}\n{family_words}"

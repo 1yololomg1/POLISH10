@@ -21,7 +21,7 @@ This document adds exactly two handles and nothing else:
 - **OD-nn** — an open decision listed in Part 1
 - **Pnn** — a Cursor prompt in Part 5
 
-Everything else keeps the handle its source document gave it: **Stage 0–10**, **D1–D103**, **F1–F19**, **UXC1–UXC10**, **DEP-UX-nn**, **C1–C7**. No "Phase" numbers appear here — milestones are named, not numbered, because the contracts document and the supplement each already have a different "Phase 0" (see OD-08).
+Everything else keeps the handle its source document gave it: **Stage 0–10**, **D1–D104**, **F1–F19**, **UXC1–UXC10**, **DEP-UX-nn**, **C1–C7**. No "Phase" numbers appear here — milestones are named, not numbered, because the contracts document and the supplement each already have a different "Phase 0" (see OD-08).
 
 Slots in prompts look like **⟦OD-nn: …⟧**. A prompt with an unfilled slot is not ready to send.
 
@@ -225,7 +225,7 @@ A second-opinion review of this plan agreed with the sequencing and architecture
 | **OD-22** | Can a batch decision become a reusable local rule? | You | P13, P15 | **ANSWERED (dad 1.2, 3.2):** yes, as an explicit "all wells" choice |
 | **OD-23** | D15 — licensing: when, and what an invalid licence permits | You | P30 | Not before the read-only milestone |
 | **OD-24** | Obtain CWLS LAS 2.0 document | You | P08 (hardening), P29 | Get it before P29. D67 is now RESOLVED from the 16 Sept follow-up (accept irregular, no invented step) |
-| **OD-25** | Visual design — brief §10 Q1, Q2, Q3, Q8 still open | You / design session | P19, P20, P27 | Don't let Cursor invent the coverage track |
+| **OD-25** | Visual design — brief §10 Q1 decided by D104; Q2, Q3, Q8 still open | You / design session | P19, P20, P27 | Q1 decided by D104 |
 | **OD-26** | Commit the four real-well fixtures? LFS? | You | P02, P07 | **DONE:** fixtures in Git LFS; FORCE 2020 wells clear (NLOD 2.0 / CC-BY-4.0); Volve wells' commercial use unresolved |
 | **OD-27** | What does a read-only release export? | You | P22 | Report + JSON + **QC images** (dad 4.5) + session file |
 | **OD-28** | Which derivation equations are in v1? | Dad | P24 | — |
@@ -374,7 +374,7 @@ These go to your dad. None blocks scaffolding; each blocks a specific piece. Whi
 - **OD-22** — **Answered by dad (1.2, 3.2): users want an explicit "this well / all wells" choice.** Scope persistence. UXC4 offers "a reusable local rule" as a scope. The brief's anti-pattern list forbids "settings that persist invisibly between wells". A batch mapping saved to the local table (D37/D38) persists across wells *by design*. Proposal: allowed only as an explicit "create local rule" action, recorded at tier User-defined, visible wherever it fires.
 - **OD-23 (D15)** — when licensing lands, and what an invalid or expired licence permits (nothing? read-only?). Needs F11's clock-rollback guard.
 - **OD-24** — obtain the CWLS LAS 2.0 document. D65, D66, D68 are only PARTIAL (corroborated by other implementations); D67 is fully unverified.
-- **OD-25** — visual design. Brief §10 questions still open: **Q1** coverage-track visual language (the brief calls it the most important screen), **Q2** curve selection at 171 curves, **Q3** two values at one depth, **Q8** density. If UXC items are adopted: Q4 is answered by UXC3, Q5 partly by supplement §4.1, Q6 by UXC7, Q7 by UXC4. Either run the design session the brief was written for, or I mock the coverage track here first. Either way, not Cursor.
+- **OD-25** — visual design. Brief §10 **Q1** (coverage-track visual language) is decided by D104. Still open: **Q2** curve selection at 171 curves, **Q3** two values at one depth, **Q8** density. If UXC items are adopted: Q4 is answered by UXC3, Q5 partly by supplement §4.1, Q6 by UXC7, Q7 by UXC4.
 - **OD-26** — the four real-well fixtures in `tests/fixtures/` are **untracked** (8.8 MB, 5.9 MB, 3.1 MB, 12.2 MB). `git lfs` 3.6.1 is installed. Check each file's licence permits keeping it in a private repo, and note GitHub applies LFS storage and bandwidth quotas. KEOUGH lives in `Downloads`, not the repo.
 - **OD-27** — **Recommendation after dad's 4.5 ("no QC images"): a read-only export writes the describe report, its JSON, QC images, and the session file.** D17 says export writes two files. In a read-only release nothing is altered, so what's the "processed" file? Options: report + JSON manifest only; or a LAS carrying annotations and status curves with every value untouched.
 
@@ -525,7 +525,7 @@ but was invented is the worst possible defect.
 
 ## Governing documents (in docs/governing/)
 - POLISH_pipeline_contracts.md — invariants C1–C7
-- POLISH_decision_register.md — decisions D1–D103, findings F1–F19
+- POLISH_decision_register.md — decisions D1–D104, findings F1–F19
 - POLISH_design_brief.md — interface intent
 - POLISH_UIUX_cohesion_supplement.md — UXC items (adopted: UXC1–UXC10, all ten)
 - POLISH_build_plan.md — open decisions OD-nn, prompts Pnn
@@ -2609,20 +2609,15 @@ POLISH rebuild — P19: Coverage track.
 
 Implements: brief §4.3, §4.4, §7.1, §7.2, §10 Q1; D70, D72, D73, D74, UXC6.
 
-1. Render every curve (all 171 on the LFP fixture) as a compact column over the full
-   well, using polish/render bins only.
-
-2. Visual language: ⟦OD-25 Q1 — paste the approved spec: states, encodings per zoom
-   level, row ordering, labels, greyscale behaviour⟧.
-   Colour encodes curve identity only (D72). Provenance and validity states must
-   differ in at least one non-hue channel (pattern, hatch, fill density, line style).
+1. Per D104.
 
 3. Full-well scale shows modified vs unmodified and major absent/refused intervals only
    (UXC6). A tooltip or legend at full-well scale must say that finer distinctions
    require zooming (F12 — a deliberate limitation, stated).
 
 4. Interactions (presentation only, UXC5): click a depth → log tracks scroll there;
-   select curves → they become candidates for the log-track area (P20).
+   select curves → they become candidates for the log-track area (P20). Choosing log
+   tracks from the strip is P20 (OD-25 Q2).
 
 5. This is the landing view: it renders as soon as Stage 4 completes, with no settings
    and no processing beyond Stages 0–4.
