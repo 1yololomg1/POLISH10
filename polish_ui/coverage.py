@@ -2,7 +2,8 @@
 
 The strip is COVERAGE_WIDTH wide and as tall as the tracks. A 64 px header,
 the drawing, and a fixed legend share that height, and the horizontal
-scrollbar is reserved from the start. Columns come from the arrangement.
+scrollbar is reserved from the start. The legend is four swatch rows; its
+tooltip keeps the full wording. Columns come from the arrangement.
 Pixel rows come from polish.render. This module only paints them.
 
 Stack onto, Pull out, and Reset change the arrangement and nothing else.
@@ -13,6 +14,8 @@ PaintColumn
     One column handed to the painter: header, colour, and rows.
 CoverageStrip
     The strip widget: header, drawing, legend, notes, and the context menu.
+_Legend
+    Four swatch rows at one fixed height. The tooltip is the full wording.
 """
 
 from __future__ import annotations
@@ -34,9 +37,17 @@ from polish_ui.wording import (
     NO_FAMILY,
     TRACKS_OUT_OF_DATE,
     coverage_gap_names,
+    coverage_gutter_sentence,
     coverage_hover,
     coverage_legend,
+    words,
 )
+
+# Legend swatches. The body paints match _paint_body; the gutter matches _paint_gutter.
+_SWATCH_W = 16
+_SWATCH_H = 12
+_LEGEND_PAD = 4
+_LEGEND_GAP = 6
 
 _WHITE = (255, 255, 255)
 
@@ -140,13 +151,7 @@ class CoverageStrip(QtWidgets.QWidget):
         self._scroll.setWidget(self._canvas)
         self._scroll.viewport().installEventFilter(self)
 
-        self._legend = QtWidgets.QLabel(coverage_legend())
-        self._legend.setWordWrap(True)
-        self._legend.setFixedWidth(COVERAGE_WIDTH)
-        self._legend.setAlignment(QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignTop)
-        _ink(self._legend, fill=True)
-        hint = self._legend.heightForWidth(COVERAGE_WIDTH)
-        self._legend.setFixedHeight(max(hint, 1))
+        self._legend = _Legend()
 
         self._note = QtWidgets.QLabel(COVERAGE_NOT_RUN, self)
         self._note.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
@@ -576,6 +581,138 @@ class CoverageStrip(QtWidgets.QWidget):
 
     def _open_menu(self, index: int, global_pos: QtCore.QPoint) -> None:
         self.menu_for(index).exec(global_pos)
+
+
+def _legend_entries() -> tuple[tuple[str, str], ...]:
+    """The four visible rows: how the strip paints, then the words. D100, D104."""
+
+    return (
+        ("measured", words(SampleStatus.MEASURED)),
+        ("gap", words(GapClass.AMBIGUOUS)),
+        ("blank", words(GapClass.OUTSIDE_INTERVAL)),
+        ("gutter", coverage_gutter_sentence()),
+    )
+
+
+def _legend_flags() -> QtCore.Qt.AlignmentFlag:
+    return (
+        QtCore.Qt.AlignmentFlag.AlignLeft
+        | QtCore.Qt.AlignmentFlag.AlignTop
+        | QtCore.Qt.TextFlag.TextWordWrap
+    )
+
+
+def _swatch_image(kind: str) -> QtGui.QImage:
+    """One legend swatch, drawn by the strip's body and gutter painters. D104.
+
+    Measured is a solid fill, a gap is the diagonal-line fill, outside the
+    logged interval is blank, and the changed mark is the black gutter.
+    """
+
+    if kind == "gap":
+        reading = RowBody.GAP
+        modified = False
+    elif kind == "blank":
+        reading = RowBody.NOT_LOGGED
+        modified = False
+    elif kind == "gutter":
+        reading = RowBody.NOT_LOGGED
+        modified = True
+    else:
+        reading = RowBody.MEASURED
+        modified = False
+    rows = CoverageRows(
+        0.0,
+        1.0,
+        (reading,) * _SWATCH_H,
+        ((),) * _SWATCH_H,
+        (modified,) * _SWATCH_H,
+        (modified,) * _SWATCH_H,
+        (False,) * _SWATCH_H,
+        (False,) * _SWATCH_H,
+    )
+    rgb = numpy.full((_SWATCH_H, _SWATCH_W, 3), 255, dtype=numpy.uint8)
+    if kind == "gutter":
+        _paint_gutter(rgb, rows, 0, min(COVERAGE_GUTTER, _SWATCH_W))
+    else:
+        colour = "#000000" if kind == "measured" else None
+        _paint_body(rgb, rows, 0, _SWATCH_W, colour)
+    raw = numpy.ascontiguousarray(rgb)
+    image = QtGui.QImage(raw.data, _SWATCH_W, _SWATCH_H, _SWATCH_W * 3, QtGui.QImage.Format.Format_RGB888)
+    return image.copy()
+
+
+class _Legend(QtWidgets.QWidget):
+    """Four swatch rows at one fixed height. D100, D104, UXC6.
+
+    Each swatch is painted the way the strip paints that state. The words
+    beside them are glossary words, and the gutter row is one sentence.
+    The tooltip keeps the full legend text. The height is set once from
+    the font and stays put when the strip is resized.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setFixedWidth(COVERAGE_WIDTH)
+        self.setAutoFillBackground(True)
+        palette = self.palette()
+        white = QtGui.QColor("white")
+        for group in (
+            QtGui.QPalette.ColorGroup.Active,
+            QtGui.QPalette.ColorGroup.Inactive,
+            QtGui.QPalette.ColorGroup.Disabled,
+        ):
+            palette.setColor(group, QtGui.QPalette.ColorRole.Window, white)
+        self.setPalette(palette)
+        self.setToolTip(coverage_legend())
+        self._swatches = {kind: _swatch_image(kind) for kind, _text in _legend_entries()}
+        _laid, height = self._rows()
+        self.setFixedHeight(height)
+
+    def lines(self) -> tuple[str, ...]:
+        """The four wordings, top to bottom. D100, D104."""
+
+        return tuple(text for _kind, text in _legend_entries())
+
+    def swatch_rect(self, index: int) -> QtCore.QRect:
+        """The swatch of row ``index``, in this widget's coordinates. D104."""
+
+        laid, _height = self._rows()
+        return laid[index][2]
+
+    def paintEvent(self, _event: QtGui.QPaintEvent) -> None:
+        painter = QtGui.QPainter(self)
+        painter.fillRect(self.rect(), QtGui.QColor("white"))
+        flags = _legend_flags()
+        laid, _height = self._rows()
+        for kind, text, swatch, words_rect in laid:
+            painter.drawImage(swatch.topLeft(), self._swatches[kind])
+            painter.setPen(QtGui.QColor(AXIS_COLOUR))
+            painter.setBrush(QtCore.Qt.BrushStyle.NoBrush)
+            # A white body needs an outline on the white legend. The gutter is
+            # the black bar itself, so a box around it would hide that bar.
+            if kind != "gutter":
+                painter.drawRect(swatch.adjusted(0, 0, -1, -1))
+            painter.drawText(QtCore.QRectF(words_rect), flags, text)
+        painter.end()
+
+    def _rows(self) -> tuple[list[tuple[str, str, QtCore.QRect, QtCore.QRect]], int]:
+        metrics = QtGui.QFontMetrics(self.font())
+        text_left = _LEGEND_PAD + _SWATCH_W + _LEGEND_GAP
+        text_width = max(COVERAGE_WIDTH - text_left - _LEGEND_PAD, 1)
+        flags = _legend_flags()
+        y = _LEGEND_PAD
+        laid: list[tuple[str, str, QtCore.QRect, QtCore.QRect]] = []
+        for kind, text in _legend_entries():
+            bounds = metrics.boundingRect(QtCore.QRect(0, 0, text_width, 10_000), flags, text)
+            # Two extra pixels: boundingRect can sit a pixel short of the drawn line.
+            row_h = max(_SWATCH_H, bounds.height() + 2)
+            swatch_y = y + (row_h - _SWATCH_H) // 2
+            swatch = QtCore.QRect(_LEGEND_PAD, swatch_y, _SWATCH_W, _SWATCH_H)
+            words_rect = QtCore.QRect(text_left, y, text_width, row_h)
+            laid.append((kind, text, swatch, words_rect))
+            y += row_h + _LEGEND_PAD
+        return laid, max(y, 1)
 
 
 class _Header(QtWidgets.QWidget):

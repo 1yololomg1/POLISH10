@@ -6,6 +6,11 @@ return. Gap classes come from the interval summaries Stage 4 stored
 the sample statuses. Both place a sample with ``depth_pixels``, so there is
 no second decimation.
 
+A row that no sample lands in takes the last sample above it and the first
+below it. Those two readings combine by the same rule as a row that has
+samples. The neighbours are found from ``depth_pixels``, so there is still
+one depth-to-row mapping.
+
 A refused gap is not built. It would be a black cross-hatch body. Stage 4
 cannot produce one: GapRecord requires fill_outcome NOT_REQUESTED (D104).
 
@@ -17,6 +22,8 @@ CoverageRows
     Body, gap classes, and changed flags for every row of one column.
 coverage_rows
     Build CoverageRows for one curve over the whole depth window.
+_fill_unsampled_rows
+    Empty rows take the samples depth_pixels places on either side.
 combine_rows
     The stack rule: gap if any member has one, else measured, else not logged.
 state_sentence
@@ -57,7 +64,8 @@ class RowBody(Enum):
 
     MEASURED includes an invalid value: the strip does not give invalid its
     own body. GAP is an absent span inside the logged interval. NOT_LOGGED
-    is outside the logged interval, or a row with no sample.
+    is outside the logged interval. A row no sample lands in takes the
+    readings of the samples on either side of it.
     """
 
     MEASURED = "MEASURED"
@@ -99,6 +107,12 @@ def coverage_rows(
     class is not OUTSIDE_INTERVAL is a gap. MEASURED and INVALID are drawn as
     measured. OUTSIDE_INTERVAL is not logged. The changed flags are
     ``bin_curve``'s, on the same pixels ``depth_pixels`` assigns.
+
+    A row that receives no sample takes the last sample above that row and
+    the first sample below it. The two combine as a row with samples does:
+    gap beats measured, measured beats not logged, and the gap classes and
+    changed flags are the union. The sample on each side is the one
+    ``depth_pixels`` placed there.
 
     Parameters
     ----------
@@ -146,15 +160,33 @@ def coverage_rows(
     if pixel.size:
         numpy.maximum.at(body, pixel, body_code[inside])
         numpy.bitwise_or.at(bits, pixel, gap_bits[inside])
+    # bin_curve's flag arrays are read-only. Empty rows are written below.
+    created = numpy.array(binned.any_created, dtype=numpy.bool_, copy=True)
+    changed = numpy.array(binned.any_changed, dtype=numpy.bool_, copy=True)
+    resampled = numpy.array(binned.any_resampled, dtype=numpy.bool_, copy=True)
+    sample_created, sample_changed, sample_resampled = _changed_flags(statuses)
+    _fill_unsampled_rows(
+        pixel,
+        body_code[inside],
+        gap_bits[inside],
+        sample_created[inside],
+        sample_changed[inside],
+        sample_resampled[inside],
+        body,
+        bits,
+        created,
+        changed,
+        resampled,
+    )
     return _rows_from_arrays(
         top,
         bottom,
         body,
         bits,
-        binned.any_modified,
-        binned.any_created,
-        binned.any_changed,
-        binned.any_resampled,
+        created | changed | resampled,
+        created,
+        changed,
+        resampled,
     )
 
 
@@ -252,6 +284,92 @@ def state_sentence(rows: CoverageRows, row: int) -> str:
     if changed:
         return f"{text}. {', '.join(changed)}"
     return text
+
+
+def _changed_flags(
+    statuses: tuple[SampleStatus, ...],
+) -> tuple[numpy.ndarray, numpy.ndarray, numpy.ndarray]:
+    """Per-sample created, changed, and resampled flags. D74, D104.
+
+    One pass over the samples. Empty rows then read these with numpy, so
+    the row fill does not walk the rows in Python.
+    """
+
+    count = len(statuses)
+    created = numpy.zeros(count, dtype=numpy.bool_)
+    changed = numpy.zeros(count, dtype=numpy.bool_)
+    resampled = numpy.zeros(count, dtype=numpy.bool_)
+    for index, status in enumerate(statuses):
+        if status is SampleStatus.CREATED:
+            created[index] = True
+        elif status is SampleStatus.CHANGED:
+            changed[index] = True
+        elif status is SampleStatus.RESAMPLED:
+            resampled[index] = True
+    return created, changed, resampled
+
+
+def _fill_unsampled_rows(
+    pixel: numpy.ndarray,
+    sample_body: numpy.ndarray,
+    sample_bits: numpy.ndarray,
+    sample_created: numpy.ndarray,
+    sample_changed: numpy.ndarray,
+    sample_resampled: numpy.ndarray,
+    body: numpy.ndarray,
+    bits: numpy.ndarray,
+    created: numpy.ndarray,
+    changed: numpy.ndarray,
+    resampled: numpy.ndarray,
+) -> None:
+    """Fill rows that ``depth_pixels`` left empty. D104.
+
+    ``pixel`` is that mapping, in sample order. For an empty row the last
+    sample above it and the first sample below it are the neighbours. The
+    greater body code wins, and the gap-class bits and changed flags are
+    the union, which is the rule a row with samples already uses. A row
+    with only one of those neighbours takes that sample. Only empty rows
+    are written.
+    """
+
+    row_count = int(body.size)
+    if pixel.size == 0 or row_count == 0:
+        return
+    occupied = numpy.zeros(row_count, dtype=numpy.bool_)
+    occupied[pixel] = True
+    empty = ~occupied
+    if not bool(numpy.any(empty)):
+        return
+    rows = numpy.arange(row_count)
+    above = numpy.searchsorted(pixel, rows, side="left") - 1
+    below = numpy.searchsorted(pixel, rows, side="right")
+    has_above = above >= 0
+    has_below = below < pixel.size
+    both = empty & has_above & has_below
+    if bool(numpy.any(both)):
+        left = above[both]
+        right = below[both]
+        body[both] = numpy.maximum(sample_body[left], sample_body[right])
+        bits[both] = numpy.bitwise_or(sample_bits[left], sample_bits[right])
+        created[both] = numpy.logical_or(sample_created[left], sample_created[right])
+        changed[both] = numpy.logical_or(sample_changed[left], sample_changed[right])
+        resampled[both] = numpy.logical_or(sample_resampled[left], sample_resampled[right])
+    only_above = empty & has_above & ~has_below
+    if bool(numpy.any(only_above)):
+        left = above[only_above]
+        body[only_above] = sample_body[left]
+        bits[only_above] = sample_bits[left]
+        created[only_above] = sample_created[left]
+        changed[only_above] = sample_changed[left]
+        resampled[only_above] = sample_resampled[left]
+    only_below = empty & ~has_above & has_below
+    if bool(numpy.any(only_below)):
+        right = below[only_below]
+        body[only_below] = sample_body[right]
+        bits[only_below] = sample_bits[right]
+        created[only_below] = sample_created[right]
+        changed[only_below] = sample_changed[right]
+        resampled[only_below] = sample_resampled[right]
 
 
 def _sample_codes(summaries: tuple[object, ...], sample_count: int) -> tuple[numpy.ndarray, numpy.ndarray]:

@@ -34,10 +34,18 @@ from polish.render.coverage import CoverageRows, RowBody
 from polish.tables.loader import LOCAL_DECISIONS_FILE
 from polish_ui.arrangement import StripCurve, arrange
 from polish_ui.coverage import CoverageStrip, PaintColumn
-from polish_ui.curve_colours import FAMILY_COLOURS, NO_FAMILY_COLOUR, STACK_COLOUR
+from polish_ui.curve_colours import FAMILY_COLOURS, NO_FAMILY_COLOUR, STACK_COLOUR, curve_colour
 from polish_ui.theme import COVERAGE_GUTTER, COVERAGE_WIDTH
 from polish_ui.window import MainWindow
-from polish_ui.wording import NO_CURVE_OF_THAT_KIND, NO_WATER_SATURATION_FAMILY, words
+from polish_ui.wording import (
+    COVERAGE_DETAIL,
+    NO_CURVE_OF_THAT_KIND,
+    NO_WATER_SATURATION_FAMILY,
+    coverage_gutter_sentence,
+    coverage_legend,
+    curve_header_tip,
+    words,
+)
 from tests.ui.conftest import dispose
 
 _MEAN_GAP = 12.0
@@ -85,7 +93,7 @@ def test_slots_follow_family_and_file_order_and_leave_the_index_out():
 
 
 def test_stack_onto_pull_out_and_reset_reorder_the_columns():
-    """Stack onto keeps the target's place. Pull out lands after Caliper. Reset restores. D104, UXC5."""
+    """Stack onto keeps the target's place. Pull out of the last extra curve restores that curve. Reset restores. D104, UXC5."""
 
     arrangement = arrange(
         [
@@ -109,7 +117,15 @@ def test_stack_onto_pull_out_and_reset_reorder_the_columns():
     pulled = arrangement.headers()
     caliper = pulled.index("Caliper")
     assert pulled[caliper + 1] == "AC"
-    assert pulled[pulled.index("1 curves")] == "1 curves"
+    assert pulled[caliper - 1] == "LLD"
+    assert "1 curves" not in pulled
+    restored = arrangement.columns[caliper - 1]
+    assert restored.kind == "curve"
+    assert restored.header == "LLD"
+    assert restored.tooltip == curve_header_tip("LLD", "ILD", "words")
+    other = arrangement.columns[-1]
+    assert other.kind == "other"
+    assert other.header == "Other 1"
     arrangement.reset()
     assert arrangement.headers() == opening
 
@@ -203,7 +219,18 @@ def test_stack_pull_and_reset_do_not_move_the_tracks_or_write(window: MainWindow
     next(action for action in member.actions() if action.text() == "Pull out").trigger()
     qapp.processEvents()
     pulled = window.coverage.headers()
-    assert pulled == ("DTS", "RHOB", "ZDEN", "Porosity", "Sw", "GR", "1 curves", "Caliper", "DTC", "Other 1")
+    assert pulled == ("DTS", "RHOB", "ZDEN", "Porosity", "Sw", "GR", "LLD", "Caliper", "DTC", "Other 1")
+    restored = window.coverage._arrangement.columns[pulled.index("LLD")]
+    member = restored.members[0]
+    assert restored.kind == "curve"
+    assert restored.tooltip == curve_header_tip(member.mnemonic, member.slot_name, member.family_words)
+    paint = window.coverage._paints[pulled.index("LLD")]
+    assert paint.header == "LLD"
+    assert paint.colour == curve_colour(member.family_id)
+    assert paint.colour != STACK_COLOUR
+    other = window.coverage._paints[pulled.index("Other 1")]
+    assert other.kind == "other"
+    assert other.colour == STACK_COLOUR
     view = next(action.menu() for action in window.menuBar().actions() if action.text() == "View")
     next(action for action in view.actions() if action.text() == "Reset coverage columns").trigger()
     qapp.processEvents()
@@ -340,6 +367,63 @@ def _stats(image: QtGui.QImage, x: int, y: int, width: int, height: int, ratio: 
 
 def _differs(left: tuple[float, float], right: tuple[float, float]) -> bool:
     return abs(left[0] - right[0]) >= _MEAN_GAP or abs(left[1] - right[1]) >= _STD_GAP
+
+
+def test_the_legend_is_four_swatches_at_one_fixed_height(qapp):
+    """Four rows, painted like the strip. The tooltip keeps the full text. D100, D104, UXC6."""
+
+    strip = CoverageStrip()
+    try:
+        count = 30
+        strip.show_painted(
+            [PaintColumn(header="X", tooltip="X", colour="#008000", rows=_band_rows(count))],
+            0.0,
+            float(count),
+        )
+        strip.resize(COVERAGE_WIDTH, 700)
+        strip.show()
+        qapp.processEvents()
+        legend = strip._legend
+        assert legend.lines() == (
+            words(SampleStatus.MEASURED),
+            words(GapClass.AMBIGUOUS),
+            words(GapClass.OUTSIDE_INTERVAL),
+            coverage_gutter_sentence(),
+        )
+        tip = legend.toolTip()
+        assert tip == coverage_legend()
+        assert words(GapClass.DROPOUT) in tip
+        assert words(GapClass.TOOL_ABSENCE_EVIDENCED) in tip
+        assert COVERAGE_DETAIL in tip
+        height = legend.height()
+        strip.resize(COVERAGE_WIDTH, 900)
+        qapp.processEvents()
+        assert legend.height() == height
+        pixmap = legend.grab()
+        assert not pixmap.isNull()
+        image = pixmap.toImage()
+        ratio = image.devicePixelRatio() or 1.0
+
+        def grey_at(rect: QtCore.QRect, dx: int, dy: int) -> int:
+            column = int((rect.x() + dx) * ratio)
+            row = int((rect.y() + dy) * ratio)
+            return int(QtGui.qGray(image.pixel(column, row)))
+
+        measured = legend.swatch_rect(0)
+        gap = legend.swatch_rect(1)
+        blank = legend.swatch_rect(2)
+        gutter = legend.swatch_rect(3)
+        assert grey_at(measured, measured.width() // 2, measured.height() // 2) < 10
+        assert grey_at(blank, blank.width() // 2, blank.height() // 2) > 245
+        gap_values = [
+            grey_at(gap, x, y) for y in range(1, gap.height() - 1) for x in range(1, gap.width() - 1)
+        ]
+        assert min(gap_values) < 10
+        assert max(gap_values) > 245
+        assert grey_at(gutter, 1, gutter.height() // 2) < 10
+        assert grey_at(gutter, COVERAGE_GUTTER + 2, gutter.height() // 2) > 245
+    finally:
+        dispose(strip)
 
 
 def test_measured_gap_and_not_logged_differ_in_greyscale_for_every_curve_colour(qapp, tmp_path: Path):

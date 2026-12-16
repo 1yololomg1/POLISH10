@@ -33,6 +33,7 @@ __all__ = [
     "other_header",
     "stack_header",
     "coverage_legend",
+    "coverage_gutter_sentence",
     "coverage_hover",
     "coverage_gap_names",
     "curve_header_tip",
@@ -193,9 +194,24 @@ def stack_header(count: int) -> str:
     return f"{count} curves"
 
 
-def coverage_legend() -> str:
-    """The full-well legend. Each state it names is glossary words. D100, D104, UXC6.
+def coverage_gutter_sentence() -> str:
+    """Created, changed, and resampled as one sentence. D100, D104.
 
+    The legend's black-gutter row shows this. The three names are glossary
+    words, joined here and nowhere else.
+    """
+
+    created = words(SampleStatus.CREATED)
+    changed = words(SampleStatus.CHANGED)
+    resampled = words(SampleStatus.RESAMPLED)
+    return f"{created}, {changed}, and {resampled}."
+
+
+def coverage_legend() -> str:
+    """The full legend text, kept as the legend's tooltip. D100, D104, UXC6.
+
+    The visible legend is four swatch rows. This paragraph still names every
+    gap class and where the finer detail lives, so a hover can say it.
     The body does not separate created, changed, resampled, and invalid.
     The last sentence says where that detail is.
     """

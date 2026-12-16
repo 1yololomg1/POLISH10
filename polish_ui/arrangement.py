@@ -126,7 +126,10 @@ class Arrangement:
         """Give one stack member its own column, right after the Caliper slot. D104, UXC5.
 
         Pulled curves stay in the order they were pulled. An opening "Other"
-        stack keeps that header. A stack the user made keeps "k curves".
+        stack keeps that header at any count, including one. A stack the
+        user made keeps "k curves" while it still holds several curves.
+        When one curve is left, that stack becomes the remaining curve's
+        own column, in the stack's place.
         """
 
         if not 0 <= column < len(self.columns):
@@ -139,9 +142,11 @@ class Arrangement:
         if host.kind == "other":
             host.header = other_header(len(host.members))
             host.tooltip = _members_tooltip(host.header, host.members)
-        elif host.members:
+        elif len(host.members) > 1:
             host.header = stack_header(len(host.members))
             host.tooltip = _members_tooltip(host.header, host.members)
+        elif len(host.members) == 1:
+            _as_own_column(host, host.members[0])
         else:
             del self.columns[column]
             if column < self._pull_at:
@@ -234,6 +239,21 @@ def _with_slot(curve: StripCurve, slot_name: str) -> StripCurve:
         curve.family_words,
         slot_name,
     )
+
+
+def _as_own_column(column: StripColumn, curve: StripCurve) -> None:
+    """Turn a stack column into this one curve, where the stack stood. D104, UXC5.
+
+    The header, tooltip, and kind are the curve's own, so the strip paints
+    that curve's colour. The opening "Other" stack stays a stack and keeps
+    its own header.
+    """
+
+    column.header = curve.mnemonic
+    column.tooltip = curve_header_tip(curve.mnemonic, curve.slot_name, curve.family_words)
+    column.kind = "curve"
+    column.slot = None if curve.slot_name == _OTHER else curve.slot_name
+    column.members = [curve]
 
 
 def _curve_column(curve: StripCurve, slot: str) -> StripColumn:

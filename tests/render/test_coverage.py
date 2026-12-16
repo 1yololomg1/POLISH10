@@ -2,6 +2,7 @@
 
 The row mapping is depth_pixels, the helper bin_curve uses. Gap classes come
 from the interval summaries. The changed gutter comes from bin_curve.
+A row with no sample takes the samples that mapping places on either side.
 """
 
 from __future__ import annotations
@@ -159,6 +160,72 @@ def test_a_stack_row_is_a_gap_when_any_member_has_one():
     assert stacked.body[row] is RowBody.GAP
     assert GapClass.AMBIGUOUS in stacked.gap_classes[row]
     assert stacked.modified[row] is False
+
+
+def test_two_measured_samples_are_measured_on_every_row():
+    """Two measured samples fill all 400 rows, including the rows between them. D104."""
+
+    depths = numpy.array([0.0, 100.0])
+    summaries = (_span(_M, None, 0, 2, depths),)
+    built = coverage_rows(depths, numpy.ones(2), (_M, _M), summaries, 400)
+    assert built.body == (RowBody.MEASURED,) * 400
+    assert built.modified == (False,) * 400
+
+
+def test_one_interior_absent_sample_is_a_gap_only_between_its_neighbours():
+    """A 50-sample curve: the gap is the rows between the absent sample's neighbours. D104."""
+
+    count = 50
+    rows = 400
+    depths = numpy.linspace(0.0, float(count - 1), count)
+    gap_at = count // 2
+    statuses = tuple(_A if index == gap_at else _M for index in range(count))
+    summaries = (
+        _span(_M, None, 0, gap_at, depths),
+        _span(_A, GapClass.AMBIGUOUS, gap_at, gap_at + 1, depths),
+        _span(_M, None, gap_at + 1, count, depths),
+    )
+    built = coverage_rows(depths, numpy.ones(count), statuses, summaries, rows)
+    _inside, pixel = depth_pixels(depths, float(depths[0]), float(depths[-1]), rows)
+    above = int(pixel[gap_at - 1])
+    below = int(pixel[gap_at + 1])
+    assert above < int(pixel[gap_at]) < below
+    for row in range(rows):
+        if above < row < below:
+            assert built.body[row] is RowBody.GAP
+            assert built.gap_classes[row] == (GapClass.AMBIGUOUS,)
+        else:
+            assert built.body[row] is RowBody.MEASURED
+            assert built.gap_classes[row] == ()
+
+
+def test_an_empty_row_unions_the_changed_flags_of_the_samples_beside_it():
+    """The gutter on an empty row is the union of the samples on either side. D74, D104."""
+
+    depths = numpy.array([0.0, 50.0, 100.0])
+    statuses = (SampleStatus.CREATED, _M, SampleStatus.CHANGED)
+    summaries = (_span(_M, None, 0, 3, depths),)
+    rows = 40
+    built = coverage_rows(depths, numpy.ones(3), statuses, summaries, rows)
+    _inside, pixel = depth_pixels(depths, 0.0, 100.0, rows)
+    first, middle, last = (int(pixel[index]) for index in range(3))
+    assert first < middle < last
+    assert list(range(first + 1, middle))
+    assert list(range(middle + 1, last))
+    for row in range(first + 1, middle):
+        assert built.body[row] is RowBody.MEASURED
+        assert built.any_created[row] is True
+        assert built.any_changed[row] is False
+        assert built.modified[row] is True
+    for row in range(middle + 1, last):
+        assert built.body[row] is RowBody.MEASURED
+        assert built.any_changed[row] is True
+        assert built.any_created[row] is False
+        assert built.modified[row] is True
+    assert built.any_created[first] is True
+    assert built.any_changed[middle] is False
+    assert built.any_created[middle] is False
+    assert built.any_changed[last] is True
 
 
 def test_lfp_coverage_rows_build_within_five_seconds(tmp_path: Path):
