@@ -117,7 +117,10 @@ def _identification(run: object, column: int) -> list[RecordLine]:
         lines.append(RecordLine(f"Label: {identified.label}", ""))
     for step in identified.trace:
         lines.append(
-            RecordLine(wording.trace_step_sentence(step.table, step.entry, step.rule, step.applied), "")
+            RecordLine(
+                wording.trace_step_sentence(step.table, step.entry, step.rule, step.applied),
+                wording.trace_step_codes(step.table, step.entry, step.rule, step.applied),
+            )
         )
     return lines
 

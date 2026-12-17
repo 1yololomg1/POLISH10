@@ -320,6 +320,12 @@ def test_presentation_actions_call_no_engine_function(window, app, tmp_path: Pat
     show = next(action for action in window.coverage.menu_for(0).actions() if action.text() == "Show as track")
     show.trigger()
     window.select_sample(2, 100.5)
+    shown, shown_column = window._plots[0]
+    assert shown_column == 2
+    import pyqtgraph
+
+    marks = [item for item in shown.items if isinstance(item, pyqtgraph.InfiniteLine)]
+    assert len(marks) == 1
     assert calls == []
     assert (_bytes(session), _bytes(decisions)) == files_before
 
@@ -557,6 +563,40 @@ def test_track_axes_show_values_as_written(window, tmp_path: Path):
     for side in ("left", "bottom"):
         assert plot.getAxis(side).autoSIPrefix is False
         assert plot.getAxis(side).autoSIPrefixScale == 1.0
+    depth_axis = window.depth_column.plot.getAxis("left")
+    assert depth_axis.autoSIPrefix is False
+    assert depth_axis.autoSIPrefixScale == 1.0
+    deep = _las(
+        curves="DEPT.FT : DEPTH\nGR.GAPI : GAMMA\n",
+        data="10000 40.0\n12000 50.0\n14000 60.0\n",
+        strt="10000",
+        stop="14000",
+        step="2000",
+    )
+    deep = deep.replace("STRT.M", "STRT.FT").replace("STOP.M", "STOP.FT").replace("STEP.M", "STEP.FT")
+    window.open_path(_write(tmp_path, deep, name="deep.las"))
+    window.resize(1500, 900)
+    window.show()
+    app = QtWidgets.QApplication.instance()
+    app.processEvents()
+    window.resize(1500, 900)
+    app.processEvents()
+    depth_axis = window.depth_column.plot.getAxis("left")
+    assert depth_axis.autoSIPrefix is False
+    assert depth_axis.autoSIPrefixScale == 1.0
+    image = QtGui.QImage(8, 8, QtGui.QImage.Format.Format_ARGB32)
+    painter = QtGui.QPainter(image)
+    try:
+        specs = depth_axis.generateDrawSpecs(painter)
+    finally:
+        painter.end()
+    assert specs is not None
+    shown = [text for _rect, _flags, text in specs[2]]
+    assert "12000" in shown
+    assert all("k" not in text.lower() for text in shown)
+    label = depth_axis.label.toPlainText()
+    assert "Depth" in label
+    assert "x" not in label.lower()
 
 
 def test_identified_curves_are_ticked_first_in_the_expert_order(window, tmp_path: Path):
@@ -726,6 +766,8 @@ def test_a_decreasing_depth_file_draws_no_tracks(window, tmp_path: Path):
     assert window.tracks_note.isHidden() is False
     assert window.tracks_note.text() == "No tracks: the depth axis did not pass."
     assert window.readout.text() == "Move the pointer over a track to read the nearest actual sample."
+    assert window.depth_column.plot.getAxis("left").style["showValues"] is False
+    assert window.depth_column.plot.getAxis("left").label.toPlainText().strip() == ""
 
 
 def test_the_mapping_form_starts_empty_for_the_next_finding_and_the_next_well(window, tmp_path: Path):

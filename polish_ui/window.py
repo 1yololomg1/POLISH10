@@ -1,20 +1,21 @@
 """Main window: fixed regions around one depth view. D71, D81, D83, D100, D104, D105, UXC5, UXC6, C6.
 
 Regions, each with its space reserved from the start: stage rail; depth-axis
-and curve results; the coverage strip to the left of the log tracks; hover
-readout; findings queue; the detail and record pane; export review (reserved,
-empty). The strip is 200 px wide and shares the tracks' height, so the tracks
-gain the height the old coverage band used. The track area scrolls sideways
-inside itself when the tracks need more than its width. Showing or hiding the
-queue does not change the geometry of the depth view. Filling the export
-review later does not either: it has a fixed size and a one-line note until
-it is built.
+and curve results; the coverage strip, then a fixed depth column, then the
+log tracks; hover readout; findings queue; the detail and record pane; export
+review (reserved, empty). The strip is 200 px wide and shares the tracks'
+height, so the tracks gain the height the old coverage band used. Depth
+values and the "Depth (unit)" label are in the depth column, which stays put
+while the track area scrolls sideways inside itself. No track draws depth
+values. Showing or hiding the queue does not change the geometry of the depth
+view. Filling the export review later does not either: it has a fixed size
+and a one-line note until it is built.
 
 Opening a file runs Stages 0-4 and alters nothing (C6). Track selection,
-zoom, pan, panel visibility, and the coverage arrangement are presentation
-only and call no engine function that changes analytical state (UXC5). A
-track is a plain line with gaps where samples are absent (C7.4), and the
-hover readout states the sample status in words (D100). The coverage strip
+zoom, pan, the selected-sample line, panel visibility, and the coverage
+arrangement are presentation only and call no engine function that changes
+analytical state (UXC5). A track is a plain line with gaps where samples are
+absent (C7.4), and the hover readout states the sample status in words (D100). The coverage strip
 is full-well truth only: measured, gap, not logged, and whether the row was
 changed (D104, UXC6). The code stays on the tooltip. Keys come from polish_ui.keymap.
 Recording saves the decision and does not run the well; Re-run runs it once.
@@ -61,6 +62,7 @@ from polish_ui.theme import (
     AXIS_COLOUR,
     COVERAGE_WIDTH,
     CURVE_WIDTH,
+    DEPTH_AXIS_WIDTH,
     EMPTY_SLOT_INK,
     EXPORT_HEIGHT,
     QUEUE_WIDTH,
@@ -74,32 +76,54 @@ class ValueAxis(pyqtgraph.AxisItem):
     """Bottom value axis whose numbers do not run together. D105.
 
     At most three value ticks are drawn. Labels that would touch are moved
-    onto later rows, and the axis is tall enough that those rows are drawn
-    rather than clipped.
+    onto later rows. The axis reserves one row per tick, so the plotting area
+    keeps the height those rows do not use. A bare axis draws neither ticks
+    nor numbers and reserves the same height, for an empty or hidden track.
     """
 
-    _ROWS = 6
     _MAX_TICKS = 3
 
-    def __init__(self) -> None:
+    def __init__(self, *, bare: bool = False) -> None:
         super().__init__(orientation="bottom")
+        self._bare = bare
         self.enableAutoSIPrefix(False)
         self.setStyle(hideOverlappingLabels=False)
+        if bare:
+            self.setStyle(showValues=False)
 
     def reserve_for_separate_labels(self) -> None:
-        """Reserve one row per label that may have to sit below the one before it."""
+        """Reserve one row per value tick, drawn or not. D105.
+
+        An empty track reserves the same height as a curve track, so every
+        plotting area has the same top and height.
+        """
 
         font = self.style["tickFont"]
         metrics = QtGui.QFontMetrics(font if font is not None else QtGui.QFont())
         line = metrics.height()
         tick = max(0, int(self.style["tickLength"]))
         offset = int(self.style["tickTextOffset"][1])
-        label = int(self.label.boundingRect().height()) if self.label.isVisible() else 0
-        self.setHeight(tick + offset + self._ROWS * line + label + 4)
+        self.setHeight(tick + offset + self._MAX_TICKS * line + _unit_label_row(self) + 4)
+
+    def boundingRect(self):
+        """Keep the label overflow margin a linked grid would otherwise drop. D105.
+
+        AxisItem widens its bounds when overlapping labels are allowed, then
+        skips that widening once grid lines are linked to the view. A number on
+        a narrow track hangs past the axis line; without the margin it is not
+        drawn at all. The rows that separate those labels still have room.
+        """
+
+        rect = super().boundingRect()
+        # The same 15 px AxisItem adds when hideOverlappingLabels is false.
+        margin = 15.0
+        return rect.adjusted(-margin, 0, margin, 0)
 
     def tickValues(self, minVal, maxVal, size):
-        """At most three major values. Minor levels are not drawn. D105."""
+        """At most three major values. A bare axis draws none. Minor levels are not drawn. D105."""
 
+        if self._bare:
+            return []
         levels = super().tickValues(minVal, maxVal, size)
         if not levels:
             return levels
@@ -108,12 +132,48 @@ class ValueAxis(pyqtgraph.AxisItem):
         return [(spacing, kept)]
 
     def generateDrawSpecs(self, painter):
-        """Tick specs unchanged. Overlapping value labels move to later rows."""
+        """Overlapping value labels move to later rows. A bare axis draws no ticks or numbers. D105."""
 
-        axis_spec, tick_specs, text_specs = super().generateDrawSpecs(painter)
+        specs = super().generateDrawSpecs(painter)
+        if specs is None:
+            return None
+        axis_spec, tick_specs, text_specs = specs
+        if self._bare:
+            return axis_spec, [], []
         if self.orientation != "bottom" or len(text_specs) < 2:
             return axis_spec, tick_specs, text_specs
         return axis_spec, tick_specs, _separate_labels(text_specs)
+
+
+class DepthAxis(pyqtgraph.AxisItem):
+    """Left depth axis. Numbers are the depths as written, with no SI prefix. D105.
+
+    12000 stays 12000. The label is the words "Depth (unit)", not a scaled unit.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(orientation="left")
+        self.enableAutoSIPrefix(False)
+
+    def updateAutoSIPrefix(self) -> None:
+        """Keep the scale at 1. Depths are shown as written. D105."""
+
+        self.autoSIPrefixScale = 1.0
+        self.labelUnitPrefix = ""
+        self._updateLabel()
+
+
+def _unit_label_row(axis: pyqtgraph.AxisItem) -> int:
+    """The height of one value-axis unit label, the same for every track. D105.
+
+    An empty track does not show a unit, and a curve track does. Both reserve
+    this row so their plotting areas share a top and a height.
+    """
+
+    probe = QtWidgets.QGraphicsTextItem()
+    probe.setFont(axis.label.font())
+    probe.setHtml("<span>m</span>")
+    return int(probe.boundingRect().height())
 
 
 def _three_ticks(values: list[float], limit: int) -> list[float]:
@@ -217,8 +277,8 @@ class _Track:
 class _TrackScroll(QtWidgets.QScrollArea):
     """The track area. Its size hint ignores how wide the tracks grew. D105.
 
-    The strip, the readout, and the queue stay where they are when the tracks
-    scroll sideways inside this area.
+    The strip, the depth column, the readout, and the queue stay where they
+    are when the tracks scroll sideways inside this area.
     """
 
     def sizeHint(self) -> QtCore.QSize:
@@ -226,6 +286,78 @@ class _TrackScroll(QtWidgets.QScrollArea):
 
     def minimumSizeHint(self) -> QtCore.QSize:
         return QtCore.QSize(TRACK_MIN_WIDTH, 0)
+
+
+class _DepthColumn(QtWidgets.QWidget):
+    """Depth values in a fixed column, outside the track scroll. D105, UXC5.
+
+    The column is DEPTH_AXIS_WIDTH wide. Its view has the same title band and
+    the same bottom-axis band as a track, so a depth sits level with that
+    depth on every track. It draws no values when the track row is absent.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setFixedWidth(DEPTH_AXIS_WIDTH)
+        self.setMinimumHeight(0)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Policy.Fixed, QtWidgets.QSizePolicy.Policy.Expanding)
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        self.view = pyqtgraph.GraphicsLayoutWidget()
+        self.view.setBackground("w")
+        self.view.setMinimumHeight(0)
+        self.view.ci.layout.setSpacing(0)
+        self.view.ci.layout.setContentsMargins(0, 0, 0, 0)
+        bottom = ValueAxis(bare=True)
+        self.plot = self.view.addPlot(row=0, col=0, axisItems={"left": DepthAxis(), "bottom": bottom})
+        self.plot.setTitle("", size="9pt")
+        self.plot.hideAxis("top")
+        self.plot.hideAxis("right")
+        self.plot.showGrid(x=False, y=False)
+        self.plot.setMouseEnabled(x=False, y=False)
+        self.plot.invertY(True)
+        self.plot.setXRange(0, 1, padding=0)
+        self.plot.enableAutoRange(x=False, y=False)
+        self.plot.vb.setDefaultPadding(0)
+        self.plot.layout.setContentsMargins(0, 0, 0, 0)
+        self.plot.layout.setSpacing(0)
+        axis = self.plot.getAxis("left")
+        axis.setPen(AXIS_COLOUR)
+        axis.setTextPen(AXIS_COLOUR)
+        axis.enableAutoSIPrefix(False)
+        axis.setStyle(showValues=False)
+        bottom.setPen(AXIS_COLOUR)
+        bottom.setTextPen(AXIS_COLOUR)
+        bottom.reserve_for_separate_labels()
+        self._gap = QtWidgets.QWidget()
+        self._gap.setFixedHeight(0)
+        layout.addWidget(self.view, 1)
+        layout.addWidget(self._gap)
+
+    def set_scrollbar_gap(self, height: int) -> None:
+        """Match the track area's horizontal scrollbar so the depth axis stays level. D105."""
+
+        gap = max(int(height), 0)
+        if self._gap.height() != gap:
+            self._gap.setFixedHeight(gap)
+
+    def show_depths(self, unit: str, master: object) -> None:
+        """Show depths as written, linked to the tracks' shared range. D105."""
+
+        axis = self.plot.getAxis("left")
+        axis.enableAutoSIPrefix(False)
+        axis.setStyle(showValues=True)
+        self.plot.setLabel("left", f"Depth ({unit})", color=AXIS_COLOUR)
+        axis.enableAutoSIPrefix(False)
+        self.plot.setYLink(master)
+
+    def hide_depths(self) -> None:
+        """Draw no depth values. Used when the track row is not shown. D105."""
+
+        self.plot.setYLink(None)
+        self.plot.setLabel("left", "")
+        self.plot.getAxis("left").setStyle(showValues=False)
 
 
 def _default_tracks(run: object, columns: list[int]) -> set[int]:
@@ -450,6 +582,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._extra_order: list[int] = []
         self._placeholder_notes: list[QtWidgets.QLabel] = []
         self._fitting_tracks = False
+        self._selected_sample: tuple[int, int] | None = None
         self.setWindowTitle("POLISH")
         self.resize(1500, 900)
 
@@ -495,6 +628,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.track_scroll.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.track_scroll.setWidget(self.tracks)
         self.track_scroll.viewport().installEventFilter(self)
+        self.depth_column = _DepthColumn()
         self.tracks_note = QtWidgets.QLabel(_NO_TRACKS, self.tracks)
         self.tracks_note.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
         _log_paper_text(self.tracks_note, fill=False)
@@ -529,6 +663,7 @@ class MainWindow(QtWidgets.QMainWindow):
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(0)
         row.addWidget(self.coverage)
+        row.addWidget(self.depth_column)
         row.addWidget(self.track_scroll, 1)
 
         middle = QtWidgets.QVBoxLayout()
@@ -706,7 +841,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self._row_plots = []
         self._track_headers = []
         self._extra_order = []
+        self._selected_sample = None
         self._clear_placeholder_notes()
+        self.depth_column.hide_depths()
         self.detail_record.show_lines((RecordLine(wording.SELECT_A_SAMPLE, ""),))
         self.tracks_note.hide()
         self.readout.setText(_READOUT_DEFAULT)
@@ -1029,11 +1166,13 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.tracks_note.show()
             self.coverage.set_shown_columns(frozenset())
             self._bind_coverage_frame()
+            self.depth_column.hide_depths()
             self._fit_track_widths()
             return
         if run.ingest.dataset is None:
             self.coverage.set_shown_columns(frozenset())
             self._bind_coverage_frame()
+            self.depth_column.hide_depths()
             self._fit_track_widths()
             return
         dataset = run.ingest.dataset
@@ -1043,7 +1182,7 @@ class MainWindow(QtWidgets.QMainWindow):
         plan = self._track_plan(run)
         tables = load_shipped_tables()
         for position, spec in enumerate(plan):
-            value_axis = ValueAxis()
+            value_axis = ValueAxis(bare=spec.column is None)
             plot = self.tracks.addPlot(row=0, col=position, axisItems={"bottom": value_axis})
             self._style_plot(plot)
             if spec.column is None:
@@ -1060,6 +1199,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.coverage.set_shown_columns(frozenset(column for _plot, column in self._plots))
         self._bind_coverage_frame()
         self._fit_track_widths()
+        self._draw_selection_mark()
 
     def _track_plan(self, run: object) -> list[_Track]:
         """Slot tracks in strip order, then other shown curves in the order shown. D105."""
@@ -1162,23 +1302,20 @@ class MainWindow(QtWidgets.QMainWindow):
             )
 
     def _link_depth(self, dataset: object, low: float, high: float) -> None:
-        """Every track shares one depth range. The first carries the depth values. D88, D105."""
+        """Every track shares one depth range. The depth column carries the values. D88, D105."""
 
         if not self._row_plots:
+            self.depth_column.hide_depths()
             return
         master = self._plots[0][0] if self._plots else self._row_plots[0]
-        depth_unit = dataset.grid.unit if dataset.grid.unit else "no unit"
-        first = self._row_plots[0]
-        first.setLabel("left", f"Depth ({depth_unit})", color=AXIS_COLOUR)
-        first.getAxis("left").setStyle(showValues=True)
         for plot in self._row_plots:
-            if plot is first:
-                continue
-            plot.getAxis("left").setStyle(showValues=False)
             if plot is not master:
                 plot.setYLink(master)
-        if first is not master:
-            first.setYLink(master)
+        depth_unit = dataset.grid.unit if dataset.grid.unit else "no unit"
+        self.depth_column.show_depths(depth_unit, master)
+        # The depth column's blank bottom band is the same height as a track's
+        # value axis, so its plotting area lines up with the tracks. D105.
+        self.depth_column.plot.getAxis("bottom").setHeight(self._row_plots[0].getAxis("bottom").minimumHeight())
         if low != high:
             master.setYRange(low, high, padding=0)
             master.enableAutoRange(y=False)
@@ -1190,41 +1327,71 @@ class MainWindow(QtWidgets.QMainWindow):
             # Show values as written: no automatic rescaling (porosity
             # 0.2-0.6 must not read as 200-600 "x0.001").
             plot.getAxis(side).enableAutoSIPrefix(False)
+        # Every track keeps the same left axis: no depth values and no label,
+        # so the plotting areas share the width equally. D105.
+        plot.getAxis("left").setStyle(showValues=False)
+        plot.setLabel("left", "")
+        # No inset, so the plotting area is the column width and lines up with
+        # the depth column. A long title must not widen the plotting area. D105.
+        plot.layout.setContentsMargins(0, 0, 0, 0)
+        plot.layout.setSpacing(0)
 
     def _fit_track_widths(self) -> None:
-        """Share the track area equally, at least TRACK_MIN_WIDTH, and scroll inside it. D105."""
+        """Share the plotting areas equally, at least TRACK_MIN_WIDTH, and scroll inside the track area. D105."""
 
         if self._fitting_tracks:
             return
         self._fitting_tracks = True
         try:
-            count = len(self._row_plots)
-            viewport = self.track_scroll.viewport()
-            available = viewport.width()
-            height = max(viewport.height(), 1)
-            if count == 0:
-                if available > 0:
-                    self.tracks.setFixedSize(available, height)
-                return
-            if available < 1 or count * TRACK_MIN_WIDTH > available:
-                widths = [TRACK_MIN_WIDTH] * count
-            else:
-                base, extra = divmod(available, count)
-                widths = [base + (1 if index < extra else 0) for index in range(count)]
-            layout = self.tracks.ci.layout
-            layout.setSpacing(0)
-            layout.setContentsMargins(0, 0, 0, 0)
-            for index, width in enumerate(widths):
-                layout.setColumnFixedWidth(index, width)
-                layout.setColumnStretchFactor(index, 0)
-                self._row_plots[index].setMinimumWidth(width)
-                self._row_plots[index].setMaximumWidth(width)
-            total = sum(widths)
-            if self.tracks.width() != total or self.tracks.height() != height:
-                self.tracks.setFixedSize(total, height)
-            self._place_placeholder_notes()
+            self._apply_track_widths()
+            # A scrollbar that appears on the first pass shortens the viewport.
+            # The second pass matches the depth column to that height.
+            self._apply_track_widths()
         finally:
             self._fitting_tracks = False
+
+    def _apply_track_widths(self) -> None:
+        """Set each track's width from the viewport, and keep the depth column level with it. D105.
+
+        The left axis is the same on every track and carries no text, so the
+        column width is the plotting area. TRACK_MIN_WIDTH applies to that area.
+        """
+
+        scroll = self.track_scroll
+        viewport = scroll.viewport()
+        self.depth_column.set_scrollbar_gap(scroll.height() - viewport.height())
+        count = len(self._row_plots)
+        available = viewport.width()
+        height = max(viewport.height(), 1)
+        if count == 0:
+            if available > 0:
+                self.tracks.setFixedSize(available, height)
+            return
+        if available < 1 or count * TRACK_MIN_WIDTH > available:
+            widths = [TRACK_MIN_WIDTH] * count
+        else:
+            base, extra = divmod(available, count)
+            widths = [base + (1 if index < extra else 0) for index in range(count)]
+        layout = self.tracks.ci.layout
+        layout.setSpacing(0)
+        layout.setContentsMargins(0, 0, 0, 0)
+        for index, width in enumerate(widths):
+            layout.setColumnFixedWidth(index, width)
+            layout.setColumnStretchFactor(index, 0)
+            plot = self._row_plots[index]
+            plot.setMinimumWidth(width)
+            plot.setMaximumWidth(width)
+            inner = plot.layout
+            inner.setColumnFixedWidth(0, 0)
+            inner.setColumnFixedWidth(2, 0)
+            inner.setColumnFixedWidth(1, width)
+            plot.titleLabel.setMinimumWidth(0)
+            plot.titleLabel.setMaximumWidth(width)
+            plot.getAxis("bottom").setMaximumWidth(width)
+        total = sum(widths)
+        if self.tracks.width() != total or self.tracks.height() != height:
+            self.tracks.setFixedSize(total, height)
+        self._place_placeholder_notes()
 
     def _clear_placeholder_notes(self) -> None:
         for label in self._placeholder_notes:
@@ -1307,14 +1474,56 @@ class MainWindow(QtWidgets.QMainWindow):
     def select_sample(self, column: int, depth: float) -> None:
         """Select the actual sample nearest ``depth`` and fill the record pane. D84, D105, UXC5.
 
-        Presentation only. Nothing is written and no engine function is called.
+        A 1 px black line is drawn across that curve's track at the sample's
+        depth. Presentation only. Nothing is written and no engine function
+        is called.
         """
 
         run = None if self._result is None else self._result.run
         if run is None or run.ingest.dataset is None:
             return
         index = hit_test(run.ingest.dataset.grid.values, depth)
+        self._selected_sample = (column, index)
         self.detail_record.show_lines(record_lines(run, column, index))
+        self._draw_selection_mark()
+
+    def _draw_selection_mark(self) -> None:
+        """Draw the selected sample's depth on that curve's track, and nowhere else. UXC5, D105.
+
+        Opening a file clears the selection. Hiding the track leaves nothing
+        to draw. A later redraw puts the line back while the track is shown.
+        """
+
+        self._remove_selection_marks()
+        selected = self._selected_sample
+        run = None if self._result is None else self._result.run
+        if selected is None or run is None or run.ingest.dataset is None:
+            return
+        column, index = selected
+        values = run.ingest.dataset.grid.values
+        if index < 0 or index >= len(values):
+            return
+        sample_depth = float(values[index])
+        for plot, plotted in self._plots:
+            if plotted != column:
+                continue
+            mark = pyqtgraph.InfiniteLine(
+                pos=sample_depth,
+                angle=0,
+                pen=pyqtgraph.mkPen(AXIS_COLOUR, width=1),
+                movable=False,
+            )
+            mark.setZValue(10)
+            plot.addItem(mark)
+            return
+
+    def _remove_selection_marks(self) -> None:
+        """Take every selection line off the tracks. UXC5."""
+
+        for plot in self._row_plots:
+            for item in list(plot.items):
+                if isinstance(item, pyqtgraph.InfiniteLine):
+                    plot.removeItem(item)
 
     def _track_clicked(self, event: object) -> None:
         """A click on a curve track selects that sample. The strip still only centres. D84, D105."""

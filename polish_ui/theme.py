@@ -13,8 +13,12 @@ from __future__ import annotations
 
 # Track title and axis. A long mnemonic is shortened in the title only.
 # Tracks share the track area equally and are at least TRACK_MIN_WIDTH. D105.
+# Depth values are not in a track. They sit in a column of this width, to the
+# left of the scrolling tracks, wide enough for a depth near 12000 and the
+# "Depth (unit)" label. D105.
 TITLE_CHARS = 18
 TRACK_MIN_WIDTH = 60
+DEPTH_AXIS_WIDTH = 88
 CURVE_WIDTH = 1.5
 AXIS_COLOUR = "#000000"
 

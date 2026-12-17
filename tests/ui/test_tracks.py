@@ -6,6 +6,7 @@ tables are temporary directories.
 
 from __future__ import annotations
 
+import ast
 import math
 import os
 import shutil
@@ -28,7 +29,7 @@ from polish.model.states import USER_MAPPED_LABEL, UserAction
 from polish.tables.loader import LOCAL_DECISIONS_FILE
 from polish_ui import wording
 from polish_ui.theme import EMPTY_SLOT_OUTLINE, TRACK_MIN_WIDTH
-from polish_ui.window import MainWindow
+from polish_ui.window import MainWindow, ValueAxis
 from tests.ui.conftest import dispose
 from tests.ui.test_batch_review import _press
 from tests.ui.test_shell import _choose, _finding, _las, _write
@@ -111,6 +112,42 @@ def _spans(window: MainWindow) -> list[tuple[int, int]]:
         (int(round(plot.geometry().x())), int(round(plot.geometry().width())))
         for plot in window._row_plots
     ]
+
+
+def _plotting_widths(window: MainWindow) -> list[float]:
+    """ViewBox width of every track in the row, including empty and hidden tracks."""
+
+    return [float(plot.vb.sceneBoundingRect().width()) for plot in window._row_plots]
+
+
+def _view_area(window: MainWindow, plot) -> tuple[int, int, int]:
+    """Plotting-area width, top, and height in the window's coordinates."""
+
+    rect = plot.vb.sceneBoundingRect()
+    view = plot.scene().views()[0]
+    point = view.mapFromScene(rect.topLeft())
+    top_left = view.mapTo(window, QtCore.QPoint(int(round(point.x())), int(round(point.y()))))
+    return int(round(rect.width())), int(top_left.y()), int(round(rect.height()))
+
+
+def _axis_specs(axis):
+    image = QtGui.QImage(8, 8, QtGui.QImage.Format.Format_ARGB32)
+    painter = QtGui.QPainter(image)
+    try:
+        return axis.generateDrawSpecs(painter)
+    finally:
+        painter.end()
+
+
+def _selection_lines(window: MainWindow) -> list[tuple[object, object]]:
+    import pyqtgraph
+
+    found = []
+    for plot in window._row_plots:
+        for item in plot.items:
+            if isinstance(item, pyqtgraph.InfiniteLine):
+                found.append((plot, item))
+    return found
 
 
 def test_default_tracks_mirror_the_slots_and_tick_only_the_real_curves(window, tmp_path: Path):
@@ -210,8 +247,9 @@ def test_tracks_are_at_least_60_px_and_extra_tracks_scroll_inside_the_track_area
     window.open_path(_write(tmp_path, _las(curves=curves, data=data, stop="101.0")))
     _show(window, qapp)
     assert len(window.track_headers()) == 9
-    widths = window.track_widths()
+    widths = _plotting_widths(window)
     assert len(widths) == 9
+    assert max(widths) - min(widths) <= 2
     assert all(width >= TRACK_MIN_WIDTH for width in widths)
     coverage = window.coverage.geometry()
     readout = window.readout.geometry()
@@ -221,8 +259,19 @@ def test_tracks_are_at_least_60_px_and_extra_tracks_scroll_inside_the_track_area
         if name.startswith("Q") and box is not None:
             box.setCheckState(QtCore.Qt.CheckState.Checked)
     qapp.processEvents()
-    assert window.track_scroll.horizontalScrollBar().maximum() > window.track_scroll.horizontalScrollBar().minimum()
-    assert all(width >= TRACK_MIN_WIDTH for width in window.track_widths())
+    bar = window.track_scroll.horizontalScrollBar()
+    assert bar.maximum() > bar.minimum()
+    scrolling = _plotting_widths(window)
+    assert max(scrolling) - min(scrolling) <= 2
+    assert all(width >= TRACK_MIN_WIDTH for width in scrolling)
+    depth_column = window.depth_column.geometry()
+    depth_texts = [text for _rect, _flags, text in _axis_specs(window.depth_column.plot.getAxis("left"))[2]]
+    assert any(text.strip() for text in depth_texts)
+    bar.setValue(bar.maximum())
+    qapp.processEvents()
+    assert window.depth_column.geometry() == depth_column
+    scrolled_texts = [text for _rect, _flags, text in _axis_specs(window.depth_column.plot.getAxis("left"))[2]]
+    assert any(text.strip() for text in scrolled_texts)
     assert window.coverage.geometry() == coverage
     assert window.readout.geometry() == readout
     assert not (tmp_path / "app" / LOCAL_DECISIONS_FILE).exists()
@@ -366,10 +415,183 @@ def _darkest(image: QtGui.QImage, span: tuple[int, int], ratio: float) -> int:
 
 def test_the_first_track_carries_depth_and_depth_increases_downward(window, tmp_path: Path):
     window.open_path(_write(tmp_path, _las(curves="DEPT.M : DEPTH\nGR.GAPI : GAMMA\n", data="100.0 50.0\n100.5 51.0\n101.0 52.0\n", stop="101.0")))
-    first = window._row_plots[0]
-    assert first.getAxis("left").style["showValues"] is True
-    assert "Depth" in first.getAxis("left").label.toPlainText()
+    depth = window.depth_column.plot
+    assert depth.getAxis("left").style["showValues"] is True
+    assert "Depth" in depth.getAxis("left").label.toPlainText()
+    for plot in window._row_plots:
+        assert plot.getAxis("left").style["showValues"] is False
+        assert plot.getAxis("left").label.toPlainText().strip() == ""
     assert window._plots[0][1] == _column_of(window, "GR")
-    low, high = first.vb.viewRange()[1]
+    low, high = depth.vb.viewRange()[1]
     assert low < high
-    assert first.vb.yInverted() is True
+    assert depth.vb.yInverted() is True
+    track_low, track_high = window._row_plots[0].vb.viewRange()[1]
+    assert track_low < track_high
+    assert window._row_plots[0].vb.yInverted() is True
+
+
+def test_plotting_areas_line_up_with_the_depth_column(window, qapp, tmp_path: Path):
+    dest = tmp_path / "34_10-19.las"
+    shutil.copy(_FIXTURES / "34_10-19.las", dest)
+    window.open_path(dest)
+    row = _row_of(window, "DTC")
+    window.table.item(row, 0).setCheckState(QtCore.Qt.CheckState.Unchecked)
+    _show(window, qapp)
+    assert window._row_plots
+    assert any(plot.titleLabel.toolTip() == wording.CURVE_HIDDEN for plot in window._row_plots)
+    assert any(plot.titleLabel.toolTip() == wording.NO_CURVE_OF_THAT_KIND for plot in window._row_plots)
+    areas = [_view_area(window, plot) for plot in window._row_plots]
+    depth = _view_area(window, window.depth_column.plot)
+    tops = [top for _width, top, _height in areas] + [depth[1]]
+    heights = [height for _width, _top, height in areas] + [depth[2]]
+    widths = [width for width, _top, _height in areas]
+    assert max(tops) - min(tops) <= 1
+    assert max(heights) - min(heights) <= 1
+    assert max(widths) - min(widths) <= 2
+    assert min(widths) >= TRACK_MIN_WIDTH
+
+
+def test_empty_and_hidden_tracks_draw_no_value_ticks(window, qapp, tmp_path: Path):
+    window.open_path(_write(tmp_path, _las()))
+    row = _row_of(window, "DT")
+    window.table.item(row, 0).setCheckState(QtCore.Qt.CheckState.Unchecked)
+    _show(window, qapp)
+    curves = {plot for plot, _column in window._plots}
+    bare = [plot for plot in window._row_plots if plot not in curves]
+    assert bare
+    assert any(plot.titleLabel.toolTip() == wording.CURVE_HIDDEN for plot in bare)
+    curve_height = window._plots[0][0].getAxis("bottom").minimumHeight()
+    for plot in bare:
+        specs = _axis_specs(plot.getAxis("bottom"))
+        assert specs is not None
+        _axis, ticks, texts = specs
+        assert texts == []
+        assert ticks == []
+        assert plot.getAxis("bottom").minimumHeight() == curve_height
+    curve_specs = _axis_specs(window._plots[0][0].getAxis("bottom"))
+    assert curve_specs is not None
+    assert curve_specs[2]
+
+
+def test_the_selected_sample_is_a_line_on_that_track_only(window, qapp, tmp_path: Path):
+    curves = "DEPT.M : DEPTH\nGR.GAPI : GAMMA\nDT.US/FT : SONIC\nZZQ.M : UNKNOWN\n"
+    data = "100.0 50.0 80.0 1.0\n100.5 51.0 81.0 2.0\n101.0 52.0 82.0 3.0\n"
+    window.open_path(_write(tmp_path, _las(curves=curves, data=data, stop="101.0")))
+    _show(window, qapp)
+    dt = _column_of(window, "DT")
+    gr = _column_of(window, "GR")
+    window.select_sample(dt, 100.5)
+    lines = _selection_lines(window)
+    assert len(lines) == 1
+    plot, mark = lines[0]
+    assert plot is _plot_for(window, dt)
+    assert mark.value() == pytest.approx(100.5)
+    assert mark.pen.color().name() == "#000000"
+    assert mark.pen.width() == 1
+    window.table.item(_row_of(window, "ZZQ"), 0).setCheckState(QtCore.Qt.CheckState.Checked)
+    qapp.processEvents()
+    lines = _selection_lines(window)
+    assert len(lines) == 1
+    assert lines[0][0] is _plot_for(window, dt)
+    assert lines[0][1].value() == pytest.approx(100.5)
+    assert _plot_for(window, gr) is not lines[0][0]
+    window.table.item(_row_of(window, "DT"), 0).setCheckState(QtCore.Qt.CheckState.Unchecked)
+    qapp.processEvents()
+    assert _selection_lines(window) == []
+    window.table.item(_row_of(window, "DT"), 0).setCheckState(QtCore.Qt.CheckState.Checked)
+    window.select_sample(dt, 101.0)
+    assert len(_selection_lines(window)) == 1
+    window.open_path(_write(tmp_path, _las(curves="DEPT.M : DEPTH\nGR.GAPI : GAMMA\n", data="100.0 50.0\n100.5 51.0\n101.0 52.0\n", stop="101.0"), name="next.las"))
+    assert _selection_lines(window) == []
+
+
+def test_a_value_axis_reserves_one_row_per_tick(qapp):
+    del qapp
+    axis = ValueAxis()
+    axis.reserve_for_separate_labels()
+    font = axis.style["tickFont"]
+    metrics = QtGui.QFontMetrics(font if font is not None else QtGui.QFont())
+    line = metrics.height()
+    tick = max(0, int(axis.style["tickLength"]))
+    offset = int(axis.style["tickTextOffset"][1])
+    probe = QtWidgets.QGraphicsTextItem()
+    probe.setFont(axis.label.font())
+    probe.setHtml("<span>m</span>")
+    label = int(probe.boundingRect().height())
+    assert axis.minimumHeight() == tick + offset + ValueAxis._MAX_TICKS * line + label + 4
+    bare = ValueAxis(bare=True)
+    bare.reserve_for_separate_labels()
+    labelled = ValueAxis()
+    labelled.setLabel(text="us/ft")
+    labelled.reserve_for_separate_labels()
+    assert bare.minimumHeight() == labelled.minimumHeight() == axis.minimumHeight()
+
+
+def test_every_trace_table_and_rule_in_stage_2_has_words():
+    source = Path(__file__).resolve().parents[2] / "polish" / "stages" / "s02_identify.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    tables: set[str] = set()
+    rules: set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if not isinstance(func, ast.Name) or func.id != "TraceStep":
+            continue
+        if node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+            tables.add(node.args[0].value)
+        if len(node.args) > 2 and isinstance(node.args[2], ast.Constant) and isinstance(node.args[2].value, str):
+            rules.add(node.args[2].value)
+    required_tables = {
+        "shipped_mnemonics",
+        "local_mnemonics",
+        "unchanged_mnemonics",
+        "qualifier_tokens",
+        "session_mapping",
+        "vendor_prefixes",
+        "stage_1",
+    }
+    required_rules = {
+        "exact",
+        "qualifier_split",
+        "local_shipped_clash",
+        "unchanged",
+        "similarity",
+        "no_match",
+        "map_explicitly",
+        "prefix_strip_proposal",
+        "prefix_stripped",
+        "index",
+    }
+    assert tables <= set(wording.TRACE_TABLE_WORDS)
+    assert rules <= set(wording.TRACE_RULE_WORDS)
+    assert required_tables <= set(wording.TRACE_TABLE_WORDS)
+    assert required_rules <= set(wording.TRACE_RULE_WORDS)
+    for code, text in {**wording.TRACE_TABLE_WORDS, **wording.TRACE_RULE_WORDS}.items():
+        assert text.strip()
+        assert code not in text
+
+
+def test_the_dtc_trace_line_is_in_words_and_the_codes_are_on_the_tooltip(window, tmp_path: Path):
+    dest = tmp_path / "34_10-19.las"
+    shutil.copy(_FIXTURES / "34_10-19.las", dest)
+    window.open_path(dest)
+    column = _column_of(window, "DTC")
+    depths = window._result.run.ingest.dataset.grid.values
+    window.select_sample(column, float(depths[len(depths) // 2]))
+    codes = set(wording.TRACE_TABLE_WORDS) | set(wording.TRACE_RULE_WORDS)
+    trace_lines = []
+    for label in window.detail_record._labels:
+        parts = [part.strip() for part in label.toolTip().split(",")]
+        if parts and parts[0] in wording.TRACE_TABLE_WORDS:
+            trace_lines.append(label)
+    assert trace_lines
+    dtc = next(label for label in trace_lines if "DTC" in label.toolTip())
+    assert "shipped_mnemonics" in dtc.toolTip()
+    assert "exact" in dtc.toolTip()
+    for label in trace_lines:
+        for code in codes:
+            assert code not in label.text()
+        parts = [part.strip() for part in label.toolTip().split(",")]
+        assert parts[0] in wording.TRACE_TABLE_WORDS
+        assert parts[2] in wording.TRACE_RULE_WORDS
