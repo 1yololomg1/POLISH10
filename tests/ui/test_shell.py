@@ -252,7 +252,8 @@ def test_mapping_a_curve_goes_through_the_engine_and_is_labelled_user_mapped(win
 def test_tracks_follow_the_ticked_curves_and_hover_reads_an_actual_sample(window, tmp_path: Path):
     window.open_path(_write(tmp_path, _las()))
     assert window.selected_columns() == [1, 2]
-    assert [column for _plot, column in window._plots] == [1, 2]
+    # Slot order: DT (column 2) then GR (column 1). D105.
+    assert [column for _plot, column in window._plots] == [2, 1]
     between = window.readout_text(1, 100.3)
     assert between.startswith("Sample 1 · depth 100.5 M · GR 51 GAPI · Measured value")
     absent = window.readout_text(1, 101.02)
@@ -262,7 +263,8 @@ def test_tracks_follow_the_ticked_curves_and_hover_reads_an_actual_sample(window
 
 
 def test_presentation_actions_call_no_engine_function(window, app, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    window.open_path(_write(tmp_path, _las()))
+    path = _write(tmp_path, _las())
+    window.open_path(path)
     window.resize(1500, 900)
     window.show()
     app.processEvents()
@@ -304,7 +306,22 @@ def test_presentation_actions_call_no_engine_function(window, app, tmp_path: Pat
     assert zoomed != before
     box.translateBy(x=5, y=10)
     assert box.viewRange() != zoomed
+    from polish.tables.loader import LOCAL_DECISIONS_FILE
+
+    def _bytes(file: Path) -> bytes | None:
+        return file.read_bytes() if file.is_file() else None
+
+    session = session_path(path)
+    decisions = tmp_path / "app" / LOCAL_DECISIONS_FILE
+    files_before = (_bytes(session), _bytes(decisions))
+    # DT is the first strip column and a default track. Hide leaves the slot; Show puts it back.
+    hide = next(action for action in window.coverage.menu_for(0).actions() if action.text() == "Hide track")
+    hide.trigger()
+    show = next(action for action in window.coverage.menu_for(0).actions() if action.text() == "Show as track")
+    show.trigger()
+    window.select_sample(2, 100.5)
     assert calls == []
+    assert (_bytes(session), _bytes(decisions)) == files_before
 
 
 def test_hiding_the_queue_leaves_the_depth_view_geometry_identical(window, app, tmp_path: Path):
@@ -446,24 +463,38 @@ def test_value_axis_numbers_stay_separate(window, app, tmp_path: Path):
     window.show()
     window.open_path(path)
     app.processEvents()
-    wanted = {"6000", "8000", "10000", "12000"}
-    matched = False
+    # The prefix is not stripped, so these curves are not slot tracks. Show the
+    # ones whose values sit in the thousands. D105 draws at most three ticks.
+    dataset = window._result.run.ingest.dataset
+    shown = 0
+    for row in range(window.table.rowCount()):
+        box = window.table.item(row, 0)
+        if box is None or not (box.flags() & QtCore.Qt.ItemFlag.ItemIsUserCheckable):
+            continue
+        column = int(window.table.item(row, 1).text())
+        finite = [float(value) for value in dataset.curves[column].values if math.isfinite(float(value))]
+        if finite and max(finite) >= 6000:
+            box.setCheckState(QtCore.Qt.CheckState.Checked)
+            shown += 1
+        if shown == 4:
+            break
+    assert window._plots
+    labelled = 0
     for plot, _column in window._plots:
         axis = plot.getAxis("bottom")
         picture = QtGui.QPicture()
         painter = QtGui.QPainter(picture)
         _axis_spec, _tick_specs, text_specs = axis.generateDrawSpecs(painter)
         painter.end()
-        labels = [(text, rect) for rect, _flags, text in text_specs]
-        texts = {text for text, _rect in labels}
-        if not wanted <= texts:
-            continue
-        matched = True
-        chosen = [rect for text, rect in labels if text in wanted]
-        for index, left in enumerate(chosen):
-            for right in chosen[index + 1 :]:
+        # D105: at most three value ticks. Labels on one axis still must not overlap.
+        assert len(text_specs) <= 3
+        rects = [rect for rect, _flags, _text in text_specs]
+        for index, left in enumerate(rects):
+            for right in rects[index + 1 :]:
                 assert not left.intersects(right)
-    assert matched
+        if text_specs:
+            labelled += 1
+    assert labelled
     assert any("curve" in text for text in _rail(window)[:5])
 
 
@@ -500,7 +531,10 @@ def test_each_curve_is_drawn_in_its_family_colour(window, tmp_path: Path):
     assert window.table.item(1, 4).text() == "GAMMA_RAY_TOTAL"
     assert window.table.item(2, 4).text() == "SONIC_COMPRESSIONAL"
     assert window.table.item(3, 4).text() == ""
-    assert _pen_colours(window) == {1: "#008000", 2: "#800080", 3: "#808080"}
+    # DT then GR are the default curve tracks. ZZQ is not shown until it is ticked.
+    assert _pen_colours(window) == {2: "#800080", 1: "#008000"}
+    window.table.item(3, 0).setCheckState(QtCore.Qt.CheckState.Checked)
+    assert _pen_colours(window)[3] == "#808080"
     assert window.tracks.backgroundBrush().color().name().upper() == "#FFFFFF"
 
 
@@ -526,8 +560,7 @@ def test_track_axes_show_values_as_written(window, tmp_path: Path):
 
 
 def test_identified_curves_are_ticked_first_in_the_expert_order(window, tmp_path: Path):
-    # Unidentified and caliper curves come first in the file; the default tracks
-    # are still sonic, density, porosity and gamma ray (build plan P20 item 1).
+    # Caliper is a slot, so it is a default track. ZZQ is not. D105.
     body = _las(
         curves=(
             "DEPT.M : DEPTH\nZZQ.M : UNKNOWN\nCALI.IN : CALIPER\nGR.GAPI : GAMMA\n"
@@ -544,8 +577,8 @@ def test_identified_curves_are_ticked_first_in_the_expert_order(window, tmp_path
     families = {row: window.table.item(row, 4).text() for row in range(window.table.rowCount())}
     assert families[3] == "GAMMA_RAY_TOTAL" and families[4] == "BULK_DENSITY"
     assert families[5] == "NEUTRON_POROSITY" and families[6] == "SONIC_COMPRESSIONAL"
-    assert window.selected_columns() == [3, 4, 5, 6]
-    assert set(_pen_colours(window).values()) == {"#008000", "#FF0000", "#0000FF", "#800080"}
+    assert window.selected_columns() == [2, 3, 4, 5, 6]
+    assert set(_pen_colours(window).values()) == {"#008000", "#FF0000", "#0000FF", "#800080", "#000000"}
 
 
 def test_a_file_the_engine_cannot_handle_is_reported_not_hung(window, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -774,7 +807,7 @@ def test_filling_a_reserved_region_does_not_move_the_tracks(window, app, tmp_pat
     window.show()
     app.processEvents()
     before = window.tracks.geometry()
-    for region in (window.detail_record, window.export_review):
+    for region in (window.export_review,):
         size = region.size()
         layout = region.layout()
         taken = layout.takeAt(0)

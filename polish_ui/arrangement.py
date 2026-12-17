@@ -52,6 +52,17 @@ _SLOT_OF = {family: name for name, families in SLOTS for family in families}
 _OTHER = "Other"
 
 
+def slot_for(family_id: str | None) -> str | None:
+    """The slot a family opens in, or None when it has no slot. D104, D105.
+
+    ``SLOTS`` is the one definition. A missing family is not given a slot.
+    """
+
+    if family_id is None:
+        return None
+    return _SLOT_OF.get(family_id)
+
+
 @dataclass(frozen=True)
 class StripCurve:
     """One curve considered for a column. D104.

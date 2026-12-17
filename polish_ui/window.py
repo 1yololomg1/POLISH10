@@ -1,13 +1,14 @@
-"""Main window: fixed regions around one depth view. D71, D81, D83, D100, D104, UXC5, UXC6, C6.
+"""Main window: fixed regions around one depth view. D71, D81, D83, D100, D104, D105, UXC5, UXC6, C6.
 
 Regions, each with its space reserved from the start: stage rail; depth-axis
 and curve results; the coverage strip to the left of the log tracks; hover
-readout; findings queue; detail/record pane (reserved); export review
-(reserved, empty). The strip is 200 px wide and shares the tracks' height, so
-the tracks gain the height the old coverage band used. Showing or hiding the
-queue does not change the geometry of the depth view. Filling a reserved
-region later does not either: each one has a fixed size and a one-line note
-until it is built.
+readout; findings queue; the detail and record pane; export review (reserved,
+empty). The strip is 200 px wide and shares the tracks' height, so the tracks
+gain the height the old coverage band used. The track area scrolls sideways
+inside itself when the tracks need more than its width. Showing or hiding the
+queue does not change the geometry of the depth view. Filling the export
+review later does not either: it has a fixed size and a one-line note until
+it is built.
 
 Opening a file runs Stages 0-4 and alters nothing (C6). Track selection,
 zoom, pan, panel visibility, and the coverage arrangement are presentation
@@ -24,6 +25,7 @@ those marks. After a record, focus returns to the findings list.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy
@@ -31,10 +33,12 @@ import pyqtgraph
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from polish.decisions import Session
-from polish.model.states import BlockType, StageStatus, UserAction
+from polish.model.states import BlockType, CurveRole, SampleStatus, StageStatus, UserAction
 from polish.model.words import words
-from polish.render import annotate, hit_test
+from polish.render import hit_test
+from polish.tables.loader import load_shipped_tables
 from polish_ui import wording
+from polish_ui.arrangement import SLOTS, slot_for
 from polish_ui.coverage import CoverageStrip
 from polish_ui.curve_colours import curve_colour
 from polish_ui.keymap import BINDINGS, overlay_text, sequence_for
@@ -52,28 +56,30 @@ from polish_ui.loading import (
     stamp_load,
 )
 from polish_ui.queue_panel import QueuePanel, usable_actions
+from polish_ui.record import RecordLine, RecordPane, record_lines, sample_line
 from polish_ui.theme import (
     AXIS_COLOUR,
     COVERAGE_WIDTH,
     CURVE_WIDTH,
-    DETAIL_HEIGHT,
+    EMPTY_SLOT_INK,
     EXPORT_HEIGHT,
     QUEUE_WIDTH,
     RAIL_WIDTH,
     TABLE_HEIGHT,
     TITLE_CHARS,
-    TRACK_WIDTH,
+    TRACK_MIN_WIDTH,
 )
 
 class ValueAxis(pyqtgraph.AxisItem):
-    """Bottom value axis whose numbers do not run together.
+    """Bottom value axis whose numbers do not run together. D105.
 
-    The ticks are the ones pyqtgraph chooses. Labels that would touch are
-    moved onto later rows, and the axis is tall enough that those rows are
-    drawn rather than clipped.
+    At most three value ticks are drawn. Labels that would touch are moved
+    onto later rows, and the axis is tall enough that those rows are drawn
+    rather than clipped.
     """
 
     _ROWS = 6
+    _MAX_TICKS = 3
 
     def __init__(self) -> None:
         super().__init__(orientation="bottom")
@@ -91,6 +97,16 @@ class ValueAxis(pyqtgraph.AxisItem):
         label = int(self.label.boundingRect().height()) if self.label.isVisible() else 0
         self.setHeight(tick + offset + self._ROWS * line + label + 4)
 
+    def tickValues(self, minVal, maxVal, size):
+        """At most three major values. Minor levels are not drawn. D105."""
+
+        levels = super().tickValues(minVal, maxVal, size)
+        if not levels:
+            return levels
+        spacing, values = levels[0]
+        kept = _three_ticks(list(values), self._MAX_TICKS)
+        return [(spacing, kept)]
+
     def generateDrawSpecs(self, painter):
         """Tick specs unchanged. Overlapping value labels move to later rows."""
 
@@ -98,6 +114,19 @@ class ValueAxis(pyqtgraph.AxisItem):
         if self.orientation != "bottom" or len(text_specs) < 2:
             return axis_spec, tick_specs, text_specs
         return axis_spec, tick_specs, _separate_labels(text_specs)
+
+
+def _three_ticks(values: list[float], limit: int) -> list[float]:
+    """The ends and the middle, with duplicates dropped. D105."""
+
+    if len(values) <= limit:
+        return values
+    picked = [values[0], values[len(values) // 2], values[-1]]
+    kept: list[float] = []
+    for value in picked:
+        if value not in kept:
+            kept.append(value)
+    return kept
 
 
 def _separate_labels(text_specs: list) -> list:
@@ -123,17 +152,6 @@ def _separate_labels(text_specs: list) -> list:
 
 STAGES = tuple(enumerate(wording.STAGE_NAMES))
 _BUILT_THROUGH = 4
-MAX_TRACKS = 6
-_DEFAULT_TRACKS = 4
-# Build plan P20 item 1 (domain expert, 14 Sept). Sw has no family yet.
-_PREFERRED_FAMILIES = (
-    "SONIC_COMPRESSIONAL",
-    "SONIC_SHEAR",
-    "BULK_DENSITY",
-    "NEUTRON_POROSITY",
-    "GAMMA_RAY_TOTAL",
-    "RESISTIVITY_DEEP",
-)
 _COLUMNS = (
     "Show",
     "Col",
@@ -186,32 +204,123 @@ class LoadWorker(QtCore.QThread):
         )
 
 
-def _default_tracks(run: object, columns: list[int]) -> set[int]:
-    """The curve columns ticked when a file opens, at most _DEFAULT_TRACKS.
+@dataclass(frozen=True)
+class _Track:
+    """One column of the track row. A placeholder has no curve column. D105."""
 
-    Identified curves come first, in the domain expert's track order (build plan
-    P20 item 1, 14 Sept: compressional sonic, shear sonic, density, porosity, Sw,
-    GR, deep resistivity; matched by family, never by mnemonic), then any other
-    curve with a family in column order, then curves with no family. The index
-    column (0) is never a track. Presentation only: nothing is run or saved."""
+    header: str
+    column: int | None
+    note: str | None
+    grey: bool
+
+
+class _TrackScroll(QtWidgets.QScrollArea):
+    """The track area. Its size hint ignores how wide the tracks grew. D105.
+
+    The strip, the readout, and the queue stay where they are when the tracks
+    scroll sideways inside this area.
+    """
+
+    def sizeHint(self) -> QtCore.QSize:
+        return QtCore.QSize(TRACK_MIN_WIDTH, super().sizeHint().height())
+
+    def minimumSizeHint(self) -> QtCore.QSize:
+        return QtCore.QSize(TRACK_MIN_WIDTH, 0)
+
+
+def _default_tracks(run: object, columns: list[int]) -> set[int]:
+    """The curve columns ticked when a file opens. D105.
+
+    Every curve whose family has a coverage slot is ticked. Curves in the
+    Other stack are not. The index is never a track. Presentation only:
+    nothing is run or saved.
+    """
 
     identification = getattr(run, "identification", None)
+    if identification is None:
+        return set()
+    shown: set[int] = set()
+    for column in columns:
+        ident = identification.curves[column]
+        if ident.role is CurveRole.INDEX:
+            continue
+        if slot_for(ident.family_id) is not None:
+            shown.add(column)
+    return shown
 
-    def family(column: int) -> str | None:
-        if identification is None:
-            return None
-        return identification.curves[column].family_id
 
-    candidates = [column for column in columns if column != 0]
-    preferred = [
-        column
-        for wanted in _PREFERRED_FAMILIES
-        for column in candidates
-        if family(column) == wanted
-    ]
-    other_families = [c for c in candidates if family(c) is not None and c not in preferred]
-    no_family = [c for c in candidates if family(c) is None]
-    return set((preferred + other_families + no_family)[:_DEFAULT_TRACKS])
+def _short(name: str) -> str:
+    """The track title. The table and the tooltip keep the full mnemonic. D105."""
+
+    if len(name) <= TITLE_CHARS:
+        return name
+    return name[: TITLE_CHARS - 1] + "…"
+
+
+def _empty_slot_note(slot: str) -> str:
+    """The sentence in an empty slot track. Sw has its own sentence. D104, D105."""
+
+    if slot == "Sw":
+        return wording.NO_WATER_SATURATION_FAMILY
+    return wording.NO_CURVE_OF_THAT_KIND
+
+
+def _set_title(plot: object, text: str, colour: str, *, italic: bool) -> None:
+    plot.setTitle(text, size="9pt", color=colour)
+    item = plot.titleLabel.item
+    font = item.font()
+    font.setItalic(italic)
+    item.setFont(font)
+    item.setDefaultTextColor(QtGui.QColor(colour))
+
+
+def _uses_log_scale(tables: object, family: str | None) -> bool:
+    """True only when the family table says display_log_scale is true. F7, D105."""
+
+    if family is None:
+        return False
+    record = tables.family(family)
+    if record is None:
+        return False
+    return record.display_log_scale is True
+
+
+def _invalid_mask(run: object, column: int, count: int) -> numpy.ndarray:
+    """Samples Stage 4 marked INVALID. A suspicious sample stays on the line. D105."""
+
+    mask = numpy.zeros(count, dtype=bool)
+    validity = getattr(run, "validity", None)
+    if validity is None:
+        return mask
+    for index, mark in enumerate(validity.curves[column].samples):
+        if index < count and mark.status is SampleStatus.INVALID:
+            mask[index] = True
+    return mask
+
+
+def _axis_unit(run: object, column: int, curve: object) -> tuple[str, str | None]:
+    """The value-axis label, and a decision id when a unit was chosen. C7.3, D105.
+
+    The label is CurveUnits.declared_unit. When CurveUnits.decision_id is set,
+    the label is CurveUnits.canonical_unit and says the unit was chosen. The
+    plotted values are the stored samples. Nothing is converted. A choice with
+    no canonical unit is stated rather than replaced with the file unit. When
+    Stage 3 did not record a declared unit, the label is the unit as written
+    on the curve.
+    """
+
+    units = getattr(run, "units", None)
+    interpreted = None if units is None else units.curves[column]
+    if interpreted is not None and interpreted.decision_id is not None:
+        if interpreted.canonical_unit:
+            return wording.chosen_unit_label(interpreted.canonical_unit), interpreted.decision_id
+        return wording.CHOSEN_UNIT_NOT_RECORDED, interpreted.decision_id
+    if interpreted is not None and interpreted.declared_unit:
+        return interpreted.declared_unit, None
+    written = getattr(curve, "original_unit", None)
+    if written:
+        return written, None
+    return "no unit", None
 
 
 def _line_body(summary: str) -> str:
@@ -336,6 +445,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self._stage_status = {number: StageStatus.NOT_RUN for number, _name in STAGES}
         self._stage_lines: dict[int, str] = {}
         self._plots: list[tuple[object, int]] = []
+        self._row_plots: list[object] = []
+        self._track_headers: list[str] = []
+        self._extra_order: list[int] = []
+        self._placeholder_notes: list[QtWidgets.QLabel] = []
+        self._fitting_tracks = False
         self.setWindowTitle("POLISH")
         self.resize(1500, 900)
 
@@ -355,6 +469,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.coverage.setFixedWidth(COVERAGE_WIDTH)
         self.coverage.hovered.connect(self._show_coverage_readout)
         self.coverage.clicked.connect(self._centre_tracks)
+        self.coverage.track_change.connect(self._set_curve_shown)
         self.depth_summary = QtWidgets.QLabel("")
         self.depth_summary.setWordWrap(True)
         self.depth_summary.setFixedHeight(64)
@@ -372,6 +487,14 @@ class MainWindow(QtWidgets.QMainWindow):
         # and any curve with no family), which a black background would hide.
         self.tracks.setBackground("w")
         self.tracks.scene().sigMouseMoved.connect(self._hover)
+        self.tracks.scene().sigMouseClicked.connect(self._track_clicked)
+        self.track_scroll = _TrackScroll()
+        self.track_scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        self.track_scroll.setWidgetResizable(False)
+        self.track_scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.track_scroll.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.track_scroll.setWidget(self.tracks)
+        self.track_scroll.viewport().installEventFilter(self)
         self.tracks_note = QtWidgets.QLabel(_NO_TRACKS, self.tracks)
         self.tracks_note.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
         _log_paper_text(self.tracks_note, fill=False)
@@ -385,7 +508,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.readout.setFixedHeight(40)
         self.readout.setFrameShape(QtWidgets.QFrame.Shape.StyledPanel)
         self.export_review = _reserved("Export review: Not built yet (P22).", EXPORT_HEIGHT)
-        self.detail_record = _reserved("Detail and record: Not built yet (P20).", DETAIL_HEIGHT)
+        self.detail_record = RecordPane()
 
         self.queue = QueuePanel()
         self.queue.decision_requested.connect(self._record)
@@ -406,7 +529,7 @@ class MainWindow(QtWidgets.QMainWindow):
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(0)
         row.addWidget(self.coverage)
-        row.addWidget(self.tracks, 1)
+        row.addWidget(self.track_scroll, 1)
 
         middle = QtWidgets.QVBoxLayout()
         middle.addWidget(self.headline)
@@ -454,11 +577,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self.queue.setVisible(visible)
 
     def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:
-        """Keep the track note filling the depth view. UXC5."""
+        """Keep the track note filling the depth view, and refit track widths. UXC5, D105."""
 
         if watched is self.tracks and event.type() == QtCore.QEvent.Type.Resize:
             self.tracks_note.setGeometry(self.tracks.rect())
             self._place_tracks_stale()
+        if watched is self.track_scroll.viewport() and event.type() == QtCore.QEvent.Type.Resize:
+            self._fit_track_widths()
         return super().eventFilter(watched, event)
 
     def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
@@ -578,6 +703,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.table.setRowCount(0)
         self.tracks.clear()
         self._plots = []
+        self._row_plots = []
+        self._track_headers = []
+        self._extra_order = []
+        self._clear_placeholder_notes()
+        self.detail_record.show_lines((RecordLine(wording.SELECT_A_SAMPLE, ""),))
         self.tracks_note.hide()
         self.readout.setText(_READOUT_DEFAULT)
         self.readout.setToolTip("")
@@ -776,6 +906,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.depth_summary.setText(self._depth_plain)
 
     def _show_curves(self, result: LoadResult) -> None:
+        self._extra_order = []
         self.table.blockSignals(True)
         self.table.setRowCount(0)
         run = result.run
@@ -834,80 +965,309 @@ class MainWindow(QtWidgets.QMainWindow):
     # ----- tracks and hover (presentation only) -----
 
     def selected_columns(self) -> list[int]:
-        """Curve columns ticked for display, at most MAX_TRACKS."""
+        """Curve columns ticked in the table, in table order. D105."""
 
         columns: list[int] = []
         for row in range(self.table.rowCount()):
             item = self.table.item(row, 0)
             if item is not None and item.checkState() == QtCore.Qt.CheckState.Checked:
                 columns.append(int(self.table.item(row, 1).text()))
-        return columns[:MAX_TRACKS]
+        return columns
+
+    def track_headers(self) -> list[str]:
+        """Headers of every track in the row, including empty tracks. D105."""
+
+        return list(self._track_headers)
+
+    def track_widths(self) -> list[float]:
+        """Width of each track in the row, in pixels. D105."""
+
+        return [float(plot.geometry().width()) for plot in self._row_plots]
 
     def _track_selection_changed(self, item: QtWidgets.QTableWidgetItem) -> None:
-        if item.column() == 0:
-            self._draw_tracks()
+        if item.column() != 0:
+            return
+        column_item = self.table.item(item.row(), 1)
+        if column_item is None:
+            return
+        column = int(column_item.text())
+        checked = item.checkState() == QtCore.Qt.CheckState.Checked
+        if slot_for(self._family_of(column)) is None and self._role_of(column) is not CurveRole.INDEX:
+            if checked and column not in self._extra_order:
+                self._extra_order.append(column)
+            if not checked:
+                self._extra_order = [item for item in self._extra_order if item != column]
+        self._draw_tracks()
+
+    def _set_curve_shown(self, column: int, show: bool) -> None:
+        """Tick or clear the Show box. The box is the one source of truth. D105, UXC5."""
+
+        state = QtCore.Qt.CheckState.Checked if show else QtCore.Qt.CheckState.Unchecked
+        for row in range(self.table.rowCount()):
+            item = self.table.item(row, 1)
+            if item is None or int(item.text()) != column:
+                continue
+            box = self.table.item(row, 0)
+            if box is not None and box.checkState() != state:
+                box.setCheckState(state)
+            return
 
     def _draw_tracks(self) -> None:
         self._plots = []
+        self._row_plots = []
+        self._track_headers = []
+        self._clear_placeholder_notes()
         self.tracks.clear()
         self.tracks_note.hide()
         run = None if self._result is None else self._result.run
         # Tracks are a Stage 1 view. A file that stopped earlier is not drawn,
         # including a decreasing depth axis, which would not be strictly
-        # ascending (D3, P17, P20).
+        # ascending (D3, D88, P17).
         if run is None or run.depth is None or run.depth.status is not StageStatus.COMPLETE:
             if self._result is not None:
                 self.tracks_note.setGeometry(self.tracks.rect())
                 self.tracks_note.show()
+            self.coverage.set_shown_columns(frozenset())
             self._bind_coverage_frame()
+            self._fit_track_widths()
             return
         if run.ingest.dataset is None:
+            self.coverage.set_shown_columns(frozenset())
             self._bind_coverage_frame()
+            self._fit_track_widths()
             return
         dataset = run.ingest.dataset
-        depths = dataset.grid.values
-        first = None
-        for position, column in enumerate(self.selected_columns()):
-            curve = dataset.curves[column]
+        depths = numpy.asarray(dataset.grid.values, dtype=float)
+        low = float(depths.min()) if len(depths) else 0.0
+        high = float(depths.max()) if len(depths) else 0.0
+        plan = self._track_plan(run)
+        tables = load_shipped_tables()
+        for position, spec in enumerate(plan):
             value_axis = ValueAxis()
             plot = self.tracks.addPlot(row=0, col=position, axisItems={"bottom": value_axis})
-            unit = curve.original_unit if curve.original_unit else "no unit"
-            name = curve.original_mnemonic
-            # A long mnemonic is shortened in the track title only, so every
-            # track keeps the same width. The table row carries it in full.
-            short = name if len(name) <= TITLE_CHARS else name[: TITLE_CHARS - 1] + "…"
-            family = self._family_of(column)
-            colour = curve_colour(family)
-            plot.setTitle(short, size="9pt", color=colour)
-            what = family if family is not None else "no family: drawn grey"
-            plot.titleLabel.setToolTip(f"{name} ({unit}) · {what}")
-            for side in ("left", "bottom"):
-                plot.getAxis(side).setPen(AXIS_COLOUR)
-                plot.getAxis(side).setTextPen(AXIS_COLOUR)
-                # Show values as written: no automatic rescaling (porosity
-                # 0.2-0.6 must not read as 200-600 "x0.001").
-                plot.getAxis(side).enableAutoSIPrefix(False)
-            plot.setLabel("bottom", unit, color=AXIS_COLOUR)
-            value_axis.reserve_for_separate_labels()
+            self._style_plot(plot)
+            if spec.column is None:
+                self._draw_placeholder(plot, spec)
+            else:
+                self._draw_curve(plot, run, dataset, spec, depths, tables)
+                self._plots.append((plot, spec.column))
             plot.invertY(True)
             plot.showGrid(x=True, y=True, alpha=0.2)
-            plot.plot(
-                numpy.asarray(curve.values),
-                numpy.asarray(depths),
-                connect="finite",
-                pen=pyqtgraph.mkPen(colour, width=CURVE_WIDTH),
-            )
-            if first is None:
-                first = plot
-                depth_unit = dataset.grid.unit if dataset.grid.unit else "no unit"
-                plot.setLabel("left", f"Depth ({depth_unit})", color=AXIS_COLOUR)
-            else:
-                plot.setYLink(first)
-                plot.getAxis("left").setStyle(showValues=False)
-            self.tracks.ci.layout.setColumnStretchFactor(position, 1)
-            self.tracks.ci.layout.setColumnPreferredWidth(position, TRACK_WIDTH)
-            self._plots.append((plot, column))
+            plot.enableAutoRange(y=False)
+            self._row_plots.append(plot)
+            self._track_headers.append(spec.header)
+        self._link_depth(dataset, low, high)
+        self.coverage.set_shown_columns(frozenset(column for _plot, column in self._plots))
         self._bind_coverage_frame()
+        self._fit_track_widths()
+
+    def _track_plan(self, run: object) -> list[_Track]:
+        """Slot tracks in strip order, then other shown curves in the order shown. D105."""
+
+        identification = run.identification
+        checked = set(self.selected_columns())
+        if identification is None:
+            return [
+                _Track(self._mnemonic(column), column, None, False)
+                for column in self.selected_columns()
+            ]
+        grouped: dict[str, list[object]] = {name: [] for name, _families in SLOTS}
+        for ident in identification.curves:
+            if ident.role is CurveRole.INDEX:
+                continue
+            slot = slot_for(ident.family_id)
+            if slot is not None:
+                grouped[slot].append(ident)
+        plan: list[_Track] = []
+        for name, _families in SLOTS:
+            found = grouped[name]
+            if not found:
+                plan.append(_Track(name, None, _empty_slot_note(name), True))
+                continue
+            for ident in found:
+                column = ident.curve.column_index
+                if column in checked:
+                    plan.append(_Track(ident.mnemonic, column, None, False))
+                else:
+                    plan.append(_Track(name, None, wording.CURVE_HIDDEN, True))
+        for column in self._extra_order:
+            if column in checked:
+                plan.append(_Track(self._mnemonic(column), column, None, False))
+        return plan
+
+    def _draw_placeholder(self, plot: object, spec: _Track) -> None:
+        """An empty or hidden track: grey italic slot name, and the sentence. D105."""
+
+        _set_title(plot, _short(spec.header), EMPTY_SLOT_INK, italic=True)
+        plot.titleLabel.setToolTip(spec.note or "")
+        plot.setLabel("bottom", "", color=AXIS_COLOUR)
+        plot.getAxis("bottom").reserve_for_separate_labels()
+        plot.setXRange(0, 1, padding=0)
+        plot.enableAutoRange(x=False, y=False)
+        if spec.note:
+            self._add_placeholder_note(plot, spec.note)
+
+    def _draw_curve(
+        self,
+        plot: object,
+        run: object,
+        dataset: object,
+        spec: _Track,
+        depths: numpy.ndarray,
+        tables: object,
+    ) -> None:
+        """One curve: its colour, a broken line at invalid samples, and its unit label. D72, D105, C7."""
+
+        if spec.column is None:
+            raise ValueError("A curve track needs a column.")
+        column = spec.column
+        curve = dataset.curves[column]
+        family = self._family_of(column)
+        colour = curve_colour(family)
+        label, chosen = _axis_unit(run, column, curve)
+        _set_title(plot, _short(spec.header), colour, italic=False)
+        what = family if family is not None else "no family: drawn grey"
+        tip = f"{curve.original_mnemonic} ({label}) · {what}"
+        log_scale = _uses_log_scale(tables, family)
+        values = numpy.asarray(curve.values, dtype=float).copy()
+        invalid = _invalid_mask(run, column, len(values))
+        left_off = 0
+        if log_scale:
+            nonpositive = numpy.isfinite(values) & (values <= 0)
+            left_off = int(nonpositive.sum())
+            values[nonpositive] = numpy.nan
+            plot.setLogMode(x=True, y=False)
+        values[invalid] = numpy.nan
+        if left_off:
+            tip = f"{tip}. {wording.values_left_off_log(left_off)}"
+        if chosen:
+            tip = f"{tip}. {chosen}"
+        plot.titleLabel.setToolTip(tip)
+        plot.setLabel("bottom", label, color=AXIS_COLOUR)
+        plot.getAxis("bottom").reserve_for_separate_labels()
+        plot.plot(values, depths, connect="finite", pen=pyqtgraph.mkPen(colour, width=CURVE_WIDTH))
+        original = numpy.asarray(curve.values, dtype=float)
+        draw_x = invalid & numpy.isfinite(original)
+        if log_scale:
+            draw_x = draw_x & (original > 0)
+        if bool(draw_x.any()):
+            plot.plot(
+                original[draw_x],
+                depths[draw_x],
+                pen=None,
+                symbol="x",
+                symbolPen=pyqtgraph.mkPen(colour, width=CURVE_WIDTH),
+                symbolBrush=None,
+                symbolSize=8,
+            )
+
+    def _link_depth(self, dataset: object, low: float, high: float) -> None:
+        """Every track shares one depth range. The first carries the depth values. D88, D105."""
+
+        if not self._row_plots:
+            return
+        master = self._plots[0][0] if self._plots else self._row_plots[0]
+        depth_unit = dataset.grid.unit if dataset.grid.unit else "no unit"
+        first = self._row_plots[0]
+        first.setLabel("left", f"Depth ({depth_unit})", color=AXIS_COLOUR)
+        first.getAxis("left").setStyle(showValues=True)
+        for plot in self._row_plots:
+            if plot is first:
+                continue
+            plot.getAxis("left").setStyle(showValues=False)
+            if plot is not master:
+                plot.setYLink(master)
+        if first is not master:
+            first.setYLink(master)
+        if low != high:
+            master.setYRange(low, high, padding=0)
+            master.enableAutoRange(y=False)
+
+    def _style_plot(self, plot: object) -> None:
+        for side in ("left", "bottom"):
+            plot.getAxis(side).setPen(AXIS_COLOUR)
+            plot.getAxis(side).setTextPen(AXIS_COLOUR)
+            # Show values as written: no automatic rescaling (porosity
+            # 0.2-0.6 must not read as 200-600 "x0.001").
+            plot.getAxis(side).enableAutoSIPrefix(False)
+
+    def _fit_track_widths(self) -> None:
+        """Share the track area equally, at least TRACK_MIN_WIDTH, and scroll inside it. D105."""
+
+        if self._fitting_tracks:
+            return
+        self._fitting_tracks = True
+        try:
+            count = len(self._row_plots)
+            viewport = self.track_scroll.viewport()
+            available = viewport.width()
+            height = max(viewport.height(), 1)
+            if count == 0:
+                if available > 0:
+                    self.tracks.setFixedSize(available, height)
+                return
+            if available < 1 or count * TRACK_MIN_WIDTH > available:
+                widths = [TRACK_MIN_WIDTH] * count
+            else:
+                base, extra = divmod(available, count)
+                widths = [base + (1 if index < extra else 0) for index in range(count)]
+            layout = self.tracks.ci.layout
+            layout.setSpacing(0)
+            layout.setContentsMargins(0, 0, 0, 0)
+            for index, width in enumerate(widths):
+                layout.setColumnFixedWidth(index, width)
+                layout.setColumnStretchFactor(index, 0)
+                self._row_plots[index].setMinimumWidth(width)
+                self._row_plots[index].setMaximumWidth(width)
+            total = sum(widths)
+            if self.tracks.width() != total or self.tracks.height() != height:
+                self.tracks.setFixedSize(total, height)
+            self._place_placeholder_notes()
+        finally:
+            self._fitting_tracks = False
+
+    def _clear_placeholder_notes(self) -> None:
+        for label in self._placeholder_notes:
+            label.hide()
+            label.setParent(None)
+        self._placeholder_notes = []
+
+    def _add_placeholder_note(self, plot: object, message: str) -> None:
+        """The empty or hidden sentence, wrapped inside the track. It does not change the layout. D105."""
+
+        label = QtWidgets.QLabel(message, self.tracks)
+        label.setWordWrap(True)
+        label.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+        font = label.font()
+        font.setItalic(True)
+        label.setFont(font)
+        label.setStyleSheet(f"color: {EMPTY_SLOT_INK}; background: transparent;")
+        label.setAttribute(QtCore.Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        label._track = plot
+        self._placeholder_notes.append(label)
+
+    def _place_placeholder_notes(self) -> None:
+        for label in self._placeholder_notes:
+            rect = self.tracks.mapFromScene(label._track.sceneBoundingRect()).boundingRect()
+            label.setGeometry(
+                int(rect.x()) + 8,
+                int(rect.y()) + 24,
+                max(int(rect.width()) - 16, 1),
+                max(int(rect.height()) - 48, 1),
+            )
+            label.show()
+
+    def _mnemonic(self, column: int) -> str:
+        run = None if self._result is None else self._result.run
+        if run is None or run.ingest.dataset is None:
+            return ""
+        return run.ingest.dataset.curves[column].original_mnemonic
+
+    def _role_of(self, column: int):
+        run = None if self._result is None else self._result.run
+        if run is None or run.identification is None:
+            return None
+        return run.identification.curves[column].role
 
     def _family_of(self, column: int) -> str | None:
         """Stage 2's family for ``column``, or None when Stage 2 gave none."""
@@ -940,37 +1300,33 @@ class MainWindow(QtWidgets.QMainWindow):
         """Hover words and the status codes they stand for. D100."""
 
         run = self._result.run
-        dataset = run.ingest.dataset
-        curve = dataset.curves[column]
-        index = hit_test(dataset.grid.values, depth)
-        mark = None if run.validity is None else run.validity.curves[column].samples[index]
-        note = annotate(
-            dataset.grid.values,
-            curve.values,
-            index,
-            depth_unit=dataset.grid.unit,
-            unit=curve.original_unit,
-            status=None if mark is None else mark.status,
-            output_inclusion=None if mark is None else mark.output_inclusion,
-            invalid_rules=() if mark is None else mark.invalid_rules,
-        )
-        value = "no value" if note.value is None else f"{note.value:g} {note.unit}".strip()
-        status = "sample status not assessed" if note.status is None else words(note.status)
-        parts = [
-            f"Sample {note.sample_index}",
-            f"depth {note.depth:g} {note.depth_unit}".strip(),
-            f"{curve.original_mnemonic} {value}",
-            status,
-        ]
-        codes: list[str] = []
-        if note.status is not None:
-            codes.append(note.status.value)
-        if note.output_inclusion is not None:
-            parts.append(words(note.output_inclusion))
-            codes.append(note.output_inclusion.value)
-        if note.invalid_rules:
-            parts.append("marked by " + ", ".join(note.invalid_rules))
-        return " · ".join(parts), " ".join(codes)
+        index = hit_test(run.ingest.dataset.grid.values, depth)
+        line = sample_line(run, column, index)
+        return line.text, line.tip
+
+    def select_sample(self, column: int, depth: float) -> None:
+        """Select the actual sample nearest ``depth`` and fill the record pane. D84, D105, UXC5.
+
+        Presentation only. Nothing is written and no engine function is called.
+        """
+
+        run = None if self._result is None else self._result.run
+        if run is None or run.ingest.dataset is None:
+            return
+        index = hit_test(run.ingest.dataset.grid.values, depth)
+        self.detail_record.show_lines(record_lines(run, column, index))
+
+    def _track_clicked(self, event: object) -> None:
+        """A click on a curve track selects that sample. The strip still only centres. D84, D105."""
+
+        if event.button() != QtCore.Qt.MouseButton.LeftButton:
+            return
+        position = event.scenePos()
+        for plot, column in self._plots:
+            if plot.sceneBoundingRect().contains(position):
+                depth = float(plot.vb.mapSceneToView(position).y())
+                self.select_sample(column, depth)
+                return
 
     # ----- decisions -----
 
@@ -1379,12 +1735,12 @@ class MainWindow(QtWidgets.QMainWindow):
 
         if not self._plots:
             return
-        for plot, _column in self._plots:
-            span = float(plot.getViewBox().viewRect().height())
-            if span <= 0:
-                return
-            half = span / 2.0
-            plot.setYRange(depth - half, depth + half, padding=0)
+        plot = self._plots[0][0]
+        span = float(plot.getViewBox().viewRect().height())
+        if span <= 0:
+            return
+        half = span / 2.0
+        plot.setYRange(depth - half, depth + half, padding=0)
 
     def _bind_coverage_frame(self) -> None:
         """The strip's frame follows the tracks' depth range. D104."""
@@ -1406,9 +1762,10 @@ class MainWindow(QtWidgets.QMainWindow):
     def _zoom_depth(self, factor: float) -> None:
         """Zoom every track about the centre of its view. Presentation only. UXC5, D100."""
 
-        for plot, _column in self._plots:
-            box = plot.getViewBox()
-            box.scaleBy((1.0, factor), box.viewRect().center())
+        if not self._plots:
+            return
+        box = self._plots[0][0].getViewBox()
+        box.scaleBy((1.0, factor), box.viewRect().center())
 
     def _full_well(self) -> None:
         """Show the whole depth axis. Presentation only. UXC5, D100."""
@@ -1421,8 +1778,7 @@ class MainWindow(QtWidgets.QMainWindow):
         high = float(depths.max())
         if low == high:
             return
-        for plot, _column in self._plots:
-            plot.setYRange(low, high, padding=0.02)
+        self._plots[0][0].setYRange(low, high, padding=0.02)
 
     def _show_keymap(self) -> None:
         self._place_overlay()

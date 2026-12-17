@@ -30,7 +30,15 @@ from polish.render.coverage import CoverageRows, RowBody, combine_rows, coverage
 from polish.tables.loader import load_shipped_tables
 from polish_ui.arrangement import StripCurve, arrange
 from polish_ui.curve_colours import STACK_COLOUR, curve_colour
-from polish_ui.theme import AXIS_COLOUR, COVERAGE_GUTTER, COVERAGE_HEADER, COVERAGE_MIN_COLUMN, COVERAGE_WIDTH
+from polish_ui.theme import (
+    AXIS_COLOUR,
+    COVERAGE_GUTTER,
+    COVERAGE_HEADER,
+    COVERAGE_MIN_COLUMN,
+    COVERAGE_WIDTH,
+    EMPTY_SLOT_INK,
+    EMPTY_SLOT_OUTLINE,
+)
 from polish_ui.wording import (
     COVERAGE_NOT_RUN,
     FAMILY_NAME_NOT_IN_THE_TABLE,
@@ -50,6 +58,8 @@ _LEGEND_PAD = 4
 _LEGEND_GAP = 6
 
 _WHITE = (255, 255, 255)
+_OUTLINE = QtGui.QColor(EMPTY_SLOT_OUTLINE)
+_OUTLINE_RGB = numpy.array((_OUTLINE.red(), _OUTLINE.green(), _OUTLINE.blue()), dtype=numpy.uint8)
 
 
 @dataclass(frozen=True)
@@ -113,6 +123,7 @@ class CoverageStrip(QtWidgets.QWidget):
 
     hovered = QtCore.Signal(str, str)
     clicked = QtCore.Signal(float)
+    track_change = QtCore.Signal(int, bool)
 
     def __init__(self) -> None:
         super().__init__()
@@ -133,6 +144,7 @@ class CoverageStrip(QtWidgets.QWidget):
         self._locked: int | None = None
         self._frame: tuple[float, float] | None = None
         self._fitting = False
+        self._shown_columns: frozenset[int] = frozenset()
 
         self._header = _Header(self)
         self.drawing = _Drawing(self)
@@ -303,14 +315,26 @@ class CoverageStrip(QtWidgets.QWidget):
             return self._arrangement.tooltips()
         return tuple(paint.tooltip for paint in self._paints)
 
+    def set_shown_columns(self, columns: frozenset[int]) -> None:
+        """Curve columns that currently have a track. Presentation only. D105."""
+
+        self._shown_columns = columns
+
     def menu_for(self, index: int) -> QtWidgets.QMenu:
-        """The header menu: Stack onto, and Show curves on a stack. D104, UXC5."""
+        """The header menu: Stack onto, Show curves, and Show or Hide track. D104, D105, UXC5.
+
+        Show as track and Hide track are offered on a column that is one curve,
+        and beside Pull out for each member of a stack. An empty slot and a
+        stack do not offer them on the column itself.
+        """
 
         menu = QtWidgets.QMenu(self)
         arrangement = self._arrangement
         if arrangement is None or not 0 <= index < len(arrangement.columns):
             return menu
         column = arrangement.columns[index]
+        if column.kind in ("curve", "pulled") and len(column.members) == 1:
+            self._add_track_action(menu, column.members[0].column_index)
         stack = menu.addMenu("Stack onto")
         for other, item in enumerate(arrangement.columns):
             if other == index:
@@ -325,7 +349,18 @@ class CoverageStrip(QtWidgets.QWidget):
                 pull.triggered.connect(
                     lambda checked=False, col=index, mem=member_index: self._do_pull(col, mem)
                 )
+                self._add_track_action(sub, member.column_index)
         return menu
+
+    def _add_track_action(self, menu: QtWidgets.QMenu, column_index: int) -> None:
+        """Show as track, or Hide track when that curve is already shown. D105, UXC5."""
+
+        shown = column_index in self._shown_columns
+        text = "Hide track" if shown else "Show as track"
+        action = menu.addAction(text)
+        action.triggered.connect(
+            lambda checked=False, col=column_index, show=not shown: self.track_change.emit(col, show)
+        )
 
     def reset_columns(self) -> None:
         """Return to the opening arrangement. Presentation only. D104, UXC5."""
@@ -503,9 +538,13 @@ class CoverageStrip(QtWidgets.QWidget):
         cursor = 0
         for paint, column_width in zip(self._paints, self._widths):
             gutter = min(COVERAGE_GUTTER, column_width)
+            body_x = cursor + gutter
+            body_width = max(column_width - gutter, 0)
             if paint.rows is not None:
                 _paint_gutter(rgb, paint.rows, cursor, gutter)
-                _paint_body(rgb, paint.rows, cursor + gutter, max(column_width - gutter, 0), paint.colour)
+                _paint_body(rgb, paint.rows, body_x, body_width, paint.colour)
+            if paint.kind == "empty":
+                _outline_empty_slot(rgb, body_x, body_width)
             cursor += column_width
         raw = numpy.ascontiguousarray(rgb)
         image = QtGui.QImage(raw.data, width, height, width * 3, QtGui.QImage.Format.Format_RGB888)
@@ -727,15 +766,17 @@ class _Header(QtWidgets.QWidget):
     def paintEvent(self, _event: QtGui.QPaintEvent) -> None:
         painter = QtGui.QPainter(self)
         painter.fillRect(self.rect(), QtGui.QColor("white"))
-        painter.setPen(QtGui.QColor(AXIS_COLOUR))
-        font = painter.font()
-        font.setPointSize(8)
-        painter.setFont(font)
-        metrics = painter.fontMetrics()
         limit = COVERAGE_HEADER - 4
         cursor = 0
         for paint, width in zip(self._strip._paints, self._strip._widths):
             painter.save()
+            empty = paint.kind == "empty"
+            font = painter.font()
+            font.setPointSize(8)
+            font.setItalic(empty)
+            painter.setFont(font)
+            painter.setPen(QtGui.QColor(EMPTY_SLOT_INK if empty else AXIS_COLOUR))
+            metrics = painter.fontMetrics()
             painter.setClipRect(cursor, 0, width, COVERAGE_HEADER)
             shown = metrics.elidedText(paint.header, QtCore.Qt.TextElideMode.ElideRight, limit)
             painter.translate(cursor, COVERAGE_HEADER)
@@ -802,6 +843,22 @@ def _ink(label: QtWidgets.QLabel, *, fill: bool) -> None:
     if fill:
         label.setAutoFillBackground(True)
     label.setPalette(palette)
+
+
+def _outline_empty_slot(rgb: numpy.ndarray, x: int, width: int) -> None:
+    """1 px light grey around an empty slot's body. D105.
+
+    The outline is not a curve colour. A plain white body would read as
+    outside the logged interval.
+    """
+
+    if width < 1 or rgb.shape[0] < 1:
+        return
+    rgb[0, x : x + width] = _OUTLINE_RGB
+    rgb[-1, x : x + width] = _OUTLINE_RGB
+    rgb[:, x] = _OUTLINE_RGB
+    if width > 1:
+        rgb[:, x + width - 1] = _OUTLINE_RGB
 
 
 def _paint_gutter(rgb: numpy.ndarray, rows: CoverageRows, x: int, width: int) -> None:

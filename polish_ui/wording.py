@@ -8,6 +8,7 @@ for a code.
 
 from __future__ import annotations
 
+from polish.model.findings import DecisionScope
 from polish.model.states import BlockType, GapClass, IssueDisposition, SampleStatus, UserAction
 from polish.model.words import STAGE_NAMES, structural_sentence, validation_wording, words
 
@@ -37,6 +38,19 @@ __all__ = [
     "coverage_hover",
     "coverage_gap_names",
     "curve_header_tip",
+    "CURVE_HIDDEN",
+    "EMPTY_SLOT_IS_NOT_OUTSIDE",
+    "NO_DECISION_FOR_CURVE",
+    "LEFT_OUT_OF_DECISION",
+    "NO_USER_ACTION",
+    "NO_OPTION_CHOSEN",
+    "SELECT_A_SAMPLE",
+    "CHOSEN_UNIT_NOT_RECORDED",
+    "UNIT_NOT_RECORDED",
+    "chosen_unit_label",
+    "values_left_off_log",
+    "scope_sentence",
+    "trace_step_sentence",
 ]
 
 
@@ -227,7 +241,8 @@ def coverage_legend() -> str:
         f"{gap_names}: diagonal lines. "
         f"{words(GapClass.OUTSIDE_INTERVAL)}: blank. "
         f"{changed_names}: black edge. "
-        f"{COVERAGE_DETAIL}"
+        f"{COVERAGE_DETAIL} "
+        f"{EMPTY_SLOT_IS_NOT_OUTSIDE}"
     )
 
 
@@ -257,3 +272,54 @@ def curve_header_tip(mnemonic: str, slot: str, family_words: str) -> str:
     """Full mnemonic, slot name, and family words. D104."""
 
     return f"{mnemonic}\n{slot}\n{family_words}"
+
+
+# Track and record sentences. The glossary words stay in words(). D105, D100, C7.
+CURVE_HIDDEN = "This curve is hidden."
+EMPTY_SLOT_IS_NOT_OUTSIDE = (
+    "An empty slot has a grey italic header and a light grey outline. That is not outside the logged interval."
+)
+NO_DECISION_FOR_CURVE = "No decision recorded for this curve."
+LEFT_OUT_OF_DECISION = "This curve was left out of that decision."
+NO_USER_ACTION = "No user action."
+NO_OPTION_CHOSEN = "No option was chosen."
+SELECT_A_SAMPLE = "Select a sample on a track."
+CHOSEN_UNIT_NOT_RECORDED = "Chosen unit not recorded"
+UNIT_NOT_RECORDED = "not recorded"
+
+
+def chosen_unit_label(unit: str) -> str:
+    """The axis label when Stage 3 applied a unit choice. C7.3, D105.
+
+    The plotted values are not converted. The label says the unit was chosen.
+    """
+
+    return f"{unit} (chosen)"
+
+
+def values_left_off_log(count: int) -> str:
+    """How many values a log axis does not draw. D105, F7."""
+
+    if count == 1:
+        return "1 value at or below zero is left off this log axis."
+    return f"{count} values at or below zero are left off this log axis."
+
+
+def scope_sentence(scope: DecisionScope) -> str:
+    """Where a decision applies, in the words DecisionScope already documents. D91, D103, D105."""
+
+    phrases = {
+        DecisionScope.THIS_ITEM: "This well",
+        DecisionScope.LOCAL_RULE: "All wells",
+        DecisionScope.DETECTED_GROUP: "This file only",
+        DecisionScope.ALL_MATCHING_IN_FILE: "Every matching item in this file",
+        DecisionScope.SELECTED_ITEMS: "Selected items",
+    }
+    return phrases[scope]
+
+
+def trace_step_sentence(table: str, entry: str, rule: str, applied: bool) -> str:
+    """One match-trace step: table, entry, rule, and whether it was applied. D31, D105."""
+
+    state = "applied" if applied else "not applied"
+    return f"{table}, {entry}, {rule}, {state}"

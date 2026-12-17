@@ -12,10 +12,16 @@ is reserved so the drawing area does not change height when the columns scroll.
 from __future__ import annotations
 
 # Track title and axis. A long mnemonic is shortened in the title only.
+# Tracks share the track area equally and are at least TRACK_MIN_WIDTH. D105.
 TITLE_CHARS = 18
-TRACK_WIDTH = 160
+TRACK_MIN_WIDTH = 60
 CURVE_WIDTH = 1.5
 AXIS_COLOUR = "#000000"
+
+# An empty slot is grey italics with a light grey outline, so it is not read
+# as outside the logged interval. These are not curve colours. D105, D72.
+EMPTY_SLOT_INK = "#808080"
+EMPTY_SLOT_OUTLINE = "#D0D0D0"
 
 # Fixed regions. Widths keep the depth view from moving when the queue is hidden.
 RAIL_WIDTH = 210

@@ -21,7 +21,7 @@ This document adds exactly two handles and nothing else:
 - **OD-nn** — an open decision listed in Part 1
 - **Pnn** — a Cursor prompt in Part 5
 
-Everything else keeps the handle its source document gave it: **Stage 0–10**, **D1–D104**, **F1–F19**, **UXC1–UXC10**, **DEP-UX-nn**, **C1–C7**. No "Phase" numbers appear here — milestones are named, not numbered, because the contracts document and the supplement each already have a different "Phase 0" (see OD-08).
+Everything else keeps the handle its source document gave it: **Stage 0–10**, **D1–D105**, **F1–F19**, **UXC1–UXC10**, **DEP-UX-nn**, **C1–C7**. No "Phase" numbers appear here — milestones are named, not numbered, because the contracts document and the supplement each already have a different "Phase 0" (see OD-08).
 
 Slots in prompts look like **⟦OD-nn: …⟧**. A prompt with an unfilled slot is not ready to send.
 
@@ -225,7 +225,7 @@ A second-opinion review of this plan agreed with the sequencing and architecture
 | **OD-22** | Can a batch decision become a reusable local rule? | You | P13, P15 | **ANSWERED (dad 1.2, 3.2):** yes, as an explicit "all wells" choice |
 | **OD-23** | D15 — licensing: when, and what an invalid licence permits | You | P30 | Not before the read-only milestone |
 | **OD-24** | Obtain CWLS LAS 2.0 document | You | P08 (hardening), P29 | Get it before P29. D67 is now RESOLVED from the 16 Sept follow-up (accept irregular, no invented step) |
-| **OD-25** | Visual design — brief §10 Q1 decided by D104; Q2, Q3, Q8 still open | You / design session | P19, P20, P27 | Q1 decided by D104 |
+| **OD-25** | Visual design — brief §10 Q1 decided by D104; Q2 and Q8 decided by D105; Q3 still open | You / design session | P19, P20, P27 | Q1 decided by D104. Q2 and Q8 decided by D105. Q3 still open |
 | **OD-26** | Commit the four real-well fixtures? LFS? | You | P02, P07 | **DONE:** fixtures in Git LFS; FORCE 2020 wells clear (NLOD 2.0 / CC-BY-4.0); Volve wells' commercial use unresolved |
 | **OD-27** | What does a read-only release export? | You | P22 | Report + JSON + **QC images** (dad 4.5) + session file |
 | **OD-28** | Which derivation equations are in v1? | Dad | P24 | — |
@@ -374,7 +374,7 @@ These go to your dad. None blocks scaffolding; each blocks a specific piece. Whi
 - **OD-22** — **Answered by dad (1.2, 3.2): users want an explicit "this well / all wells" choice.** Scope persistence. UXC4 offers "a reusable local rule" as a scope. The brief's anti-pattern list forbids "settings that persist invisibly between wells". A batch mapping saved to the local table (D37/D38) persists across wells *by design*. Proposal: allowed only as an explicit "create local rule" action, recorded at tier User-defined, visible wherever it fires.
 - **OD-23 (D15)** — when licensing lands, and what an invalid or expired licence permits (nothing? read-only?). Needs F11's clock-rollback guard.
 - **OD-24** — obtain the CWLS LAS 2.0 document. D65, D66, D68 are only PARTIAL (corroborated by other implementations); D67 is fully unverified.
-- **OD-25** — visual design. Brief §10 **Q1** (coverage-track visual language) is decided by D104. Still open: **Q2** curve selection at 171 curves, **Q3** two values at one depth, **Q8** density. If UXC items are adopted: Q4 is answered by UXC3, Q5 partly by supplement §4.1, Q6 by UXC7, Q7 by UXC4.
+- **OD-25** — visual design. Brief §10 **Q1** (coverage-track visual language) is decided by D104. **Q2** (curve selection) and **Q8** (density) are decided by D105. Still open: **Q3** two values at one depth. If UXC items are adopted: Q4 is answered by UXC3, Q5 partly by supplement §4.1, Q6 by UXC7, Q7 by UXC4.
 - **OD-26** — the four real-well fixtures in `tests/fixtures/` are **untracked** (8.8 MB, 5.9 MB, 3.1 MB, 12.2 MB). `git lfs` 3.6.1 is installed. Check each file's licence permits keeping it in a private repo, and note GitHub applies LFS storage and bandwidth quotas. KEOUGH lives in `Downloads`, not the repo.
 - **OD-27** — **Recommendation after dad's 4.5 ("no QC images"): a read-only export writes the describe report, its JSON, QC images, and the session file.** D17 says export writes two files. In a read-only release nothing is altered, so what's the "processed" file? Options: report + JSON manifest only; or a LAS carrying annotations and status curves with every value untouched.
 
@@ -525,7 +525,7 @@ but was invented is the worst possible defect.
 
 ## Governing documents (in docs/governing/)
 - POLISH_pipeline_contracts.md — invariants C1–C7
-- POLISH_decision_register.md — decisions D1–D104, findings F1–F19
+- POLISH_decision_register.md — decisions D1–D105, findings F1–F19
 - POLISH_design_brief.md — interface intent
 - POLISH_UIUX_cohesion_supplement.md — UXC items (adopted: UXC1–UXC10, all ten)
 - POLISH_build_plan.md — open decisions OD-nn, prompts Pnn
@@ -2633,7 +2633,7 @@ greyscale saved to docs/review/P19/.
 
 ### P20 — Log tracks, curve selection, hover and record
 
-**Needs:** P19. OD-25 Q2 (curve selection) and Q8 (density).
+**Needs:** P19. OD-25 Q2 and Q8 decided by D105. Q3 still open.
 
 ````text
 POLISH rebuild — P20: Log tracks, curve selection, hover annotation, record pane.
@@ -2641,12 +2641,11 @@ POLISH rebuild — P20: Log tracks, curve selection, hover annotation, record pa
 Implements: brief §4.3, §4.6, §7.1, §7.2, §7.6, §10 Q2; D72, D76 (structure), D78,
 D84, D88 (display only), C7, UXC5.
 
-1. Log-track area: up to ⟦8⟧ tracks. Default order, left to right (domain expert,
+1. Log-track area: Per D105. Default order, left to right (domain expert,
    14 Sept — overrides brief §7.1): compressional sonic (DTP), shear sonic (DTS),
    density, porosity, water saturation (Sw), GR, deep induction resistivity (ILD).
    Matching is by family, never by mnemonic. A family not present in the file:
-   ⟦dad — show an empty labelled track, or skip it⟧. The conventional petrophysical
-   order (gamma → resistivity → porosity/density) is provided as a saved view.
+   Per D105.
    Curve colours by family per brief §4.3 (GR green or black; RHOB red; NPHI blue;
    resistivity black and red on a log scale). Resistivity's log display uses the
    family's display_log_scale attribute (a display attribute only, F7).
@@ -2654,11 +2653,7 @@ D84, D88 (display only), C7, UXC5.
 2. Depth increases downward regardless of the file's direction (display only; data are
    never reordered, D88).
 
-3. Curve selection for 171 curves: ⟦OD-25 Q2 — approved mechanism, e.g. search box;
-   filters by family / role / tier / eligibility / prefix group; selection from the
-   coverage track; saved view presets as presentation-only configuration (UXC5)⟧.
-   A preset never changes identification, validation, gap class or export contents —
-   test it.
+3. Per D105.
 
 4. Hover (disclosure layer 2): annotation from polish/render in a fixed readout area
    (reserved space; no floating window that covers the depth view), per brief §4.6.
@@ -2671,7 +2666,9 @@ D84, D88 (display only), C7, UXC5.
    next to the axis (C7.3). A unit mismatch between two series on one track is shown
    as an error in the track, never drawn silently.
 
-7. Density: ⟦OD-25 Q8⟧.
+7. Per D105.
+
+Saved views and presets: later, not P20.
 
 Tests: default track order matches the domain expert's order on every fixture; an accepted file is drawn with increasing depth (D3); a decreasing synthetic file does not reach this view;
 hover returns an actual sample; the readout never overlaps
