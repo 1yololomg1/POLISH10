@@ -277,6 +277,102 @@ def test_tracks_are_at_least_60_px_and_extra_tracks_scroll_inside_the_track_area
     assert not (tmp_path / "app" / LOCAL_DECISIONS_FILE).exists()
 
 
+def _nine_track_las() -> str:
+    """The nine shown tracks from the scrolling test, extras included but not shown."""
+
+    extras = "".join(f"Q{index:02d}.M : EXTRA\n" for index in range(12))
+    values = " ".join("1.0" for _ in range(12))
+    curves = (
+        "DEPT.M : DEPTH\nDT.US/FT : SONIC\nCALI.IN : CALIPER\nGR.GAPI : GAMMA\n"
+        "RHOB.G/CM3 : DENSITY\nZDEN.G/CM3 : DENSITY\nNPHI.V/V : NEUTRON\n" + extras
+    )
+    data = (
+        f"100.0 80.0 8.5 50.0 2.30 2.40 0.25 {values}\n"
+        f"100.5 81.0 8.6 51.0 2.31 2.41 0.26 {values}\n"
+        f"101.0 82.0 8.7 52.0 2.32 2.42 0.27 {values}\n"
+    )
+    return _las(curves=curves, data=data, stop="101.0")
+
+
+def _assert_value_numbers_stay_inside(window: MainWindow) -> None:
+    """Every bottom-axis number lies in the axis width, and none overlap."""
+
+    saw_number = False
+    for plot in window._row_plots:
+        axis = plot.getAxis("bottom")
+        specs = _axis_specs(axis)
+        assert specs is not None
+        _axis_spec, _ticks, text_specs = specs
+        width = float(axis.geometry().width())
+        rects = []
+        for rect, _flags, _text in text_specs:
+            assert rect.left() >= 0
+            assert rect.right() <= width
+            rects.append(rect)
+            saw_number = True
+        for index, left in enumerate(rects):
+            for right in rects[index + 1 :]:
+                assert not left.intersects(right)
+    assert saw_number
+
+
+def _sentence_lines(text: str, font: QtGui.QFont, width: float) -> tuple[QtGui.QTextLayout, list[str]]:
+    layout = QtGui.QTextLayout(text, font)
+    option = QtGui.QTextOption()
+    option.setWrapMode(QtGui.QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+    layout.setTextOption(option)
+    layout.beginLayout()
+    lines: list[str] = []
+    y = 0.0
+    while True:
+        line = layout.createLine()
+        if not line.isValid():
+            break
+        line.setLineWidth(max(width, 1.0))
+        line.setPosition(QtCore.QPointF(0.0, y))
+        y += line.height()
+        lines.append(text[line.textStart() : line.textStart() + line.textLength()])
+    layout.endLayout()
+    return layout, lines
+
+
+def _assert_sentences_stay_inside(window: MainWindow) -> None:
+    """Each empty or hidden sentence is inside its ViewBox and is fully wrapped."""
+
+    assert window._placeholder_notes
+    for label in window._placeholder_notes:
+        viewbox = label._track.vb
+        view_scene = viewbox.parentItem().mapRectToScene(viewbox.geometry())
+        label_scene = window.tracks.mapToScene(label.geometry()).boundingRect()
+        assert view_scene.contains(label_scene)
+        layout, lines = _sentence_lines(label.text(), label.font(), float(label.width()))
+        assert layout.boundingRect().height() <= label.height()
+        assert layout.boundingRect().width() <= label.width()
+        words = label.text().split()
+        metrics = QtGui.QFontMetrics(label.font())
+        if words and all(metrics.horizontalAdvance(word) <= label.width() for word in words):
+            for line in lines:
+                for piece in line.split():
+                    assert piece in words
+
+
+def test_track_text_stays_inside_its_track(window, qapp, tmp_path: Path):
+    dest = tmp_path / "34_10-19.las"
+    shutil.copy(_FIXTURES / "34_10-19.las", dest)
+    window.open_path(dest)
+    window.table.item(_row_of(window, "DTC"), 0).setCheckState(QtCore.Qt.CheckState.Unchecked)
+    _show(window, qapp)
+    _assert_value_numbers_stay_inside(window)
+    _assert_sentences_stay_inside(window)
+
+    window.open_path(_write(tmp_path, _nine_track_las()))
+    window.table.item(_row_of(window, "DT"), 0).setCheckState(QtCore.Qt.CheckState.Unchecked)
+    _show(window, qapp)
+    assert len(window.track_headers()) == 9
+    _assert_value_numbers_stay_inside(window)
+    _assert_sentences_stay_inside(window)
+
+
 def test_an_invalid_sample_is_an_x_and_the_line_breaks_there(window, tmp_path: Path):
     curves = "DEPT.M : DEPTH\nDT.US/FT : SONIC\nGR.GAPI : GAMMA\n"
     data = "100.0 80.0 50.0\n100.5 10.0 400.0\n101.0 82.0 52.0\n"

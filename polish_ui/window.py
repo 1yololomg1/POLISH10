@@ -7,7 +7,8 @@ review (reserved, empty). The strip is 200 px wide and shares the tracks'
 height, so the tracks gain the height the old coverage band used. Depth
 values and the "Depth (unit)" label are in the depth column, which stays put
 while the track area scrolls sideways inside itself. No track draws depth
-values. Showing or hiding the queue does not change the geometry of the depth
+values. Value numbers and an empty or hidden track's sentence stay inside
+that track. Showing or hiding the queue does not change the geometry of the depth
 view. Filling the export review later does not either: it has a fixed size
 and a one-line note until it is built.
 
@@ -26,6 +27,7 @@ those marks. After a record, focus returns to the findings list.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -132,7 +134,12 @@ class ValueAxis(pyqtgraph.AxisItem):
         return [(spacing, kept)]
 
     def generateDrawSpecs(self, painter):
-        """Overlapping value labels move to later rows. A bare axis draws no ticks or numbers. D105."""
+        """Keep each number inside this track, then separate touching numbers onto rows. D105.
+
+        The overflow margin on boundingRect lets pyqtgraph keep a number that
+        hangs past the axis. That number is then moved so its rect runs from
+        0 to this axis's width. A number wider than the track is not drawn.
+        """
 
         specs = super().generateDrawSpecs(painter)
         if specs is None:
@@ -140,9 +147,12 @@ class ValueAxis(pyqtgraph.AxisItem):
         axis_spec, tick_specs, text_specs = specs
         if self._bare:
             return axis_spec, [], []
-        if self.orientation != "bottom" or len(text_specs) < 2:
+        if self.orientation != "bottom":
             return axis_spec, tick_specs, text_specs
-        return axis_spec, tick_specs, _separate_labels(text_specs)
+        fitted = _fit_numbers_inside(self, text_specs)
+        if len(fitted) < 2:
+            return axis_spec, tick_specs, fitted
+        return axis_spec, tick_specs, _separate_labels(fitted)
 
 
 class DepthAxis(pyqtgraph.AxisItem):
@@ -187,6 +197,27 @@ def _three_ticks(values: list[float], limit: int) -> list[float]:
         if value not in kept:
             kept.append(value)
     return kept
+
+
+def _fit_numbers_inside(axis: pyqtgraph.AxisItem, text_specs: list) -> list:
+    """Move each number inside the axis width. Drop one wider than the track. D105.
+
+    A number that would cross the left edge starts at 0. One that would cross
+    the right edge ends at the axis width.
+    """
+
+    width = float(axis.geometry().width())
+    fitted = []
+    for rect, flags, text in text_specs:
+        if rect.width() > width:
+            continue
+        moved = QtCore.QRectF(rect)
+        if moved.left() < 0:
+            moved.moveLeft(0)
+        if moved.right() > width:
+            moved.moveRight(width)
+        fitted.append((moved, flags, text))
+    return fitted
 
 
 def _separate_labels(text_specs: list) -> list:
@@ -389,6 +420,60 @@ def _short(name: str) -> str:
     return name[: TITLE_CHARS - 1] + "…"
 
 
+class _TrackSentence(QtWidgets.QLabel):
+    """The empty or hidden sentence, wrapped inside the plotting area. D105.
+
+    Words break at spaces. A word is broken inside only when that word alone
+    is wider than the area. The label is placed on the ViewBox; it does not
+    change the track layout.
+    """
+
+    def __init__(self, message: str, parent: QtWidgets.QWidget) -> None:
+        super().__init__(message, parent)
+        self.setMinimumSize(0, 0)
+        self.setWordWrap(True)
+        self.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+        font = self.font()
+        font.setItalic(True)
+        self.setFont(font)
+        self.setStyleSheet(f"color: {EMPTY_SLOT_INK}; background: transparent;")
+        self.setAttribute(QtCore.Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+
+    def paintEvent(self, _event: QtGui.QPaintEvent) -> None:
+        """Draw the wrapped sentence. Nothing is clipped by an earlier wrap mode. D105."""
+
+        painter = QtGui.QPainter(self)
+        painter.setPen(QtGui.QColor(EMPTY_SLOT_INK))
+        painter.setFont(self.font())
+        layout = _sentence_layout(self.text(), self.font(), float(self.width()))
+        block = layout.boundingRect()
+        top = max(0.0, (self.height() - block.height()) / 2.0)
+        layout.draw(painter, QtCore.QPointF(0.0, top))
+        painter.end()
+
+
+def _sentence_layout(text: str, font: QtGui.QFont, width: float) -> QtGui.QTextLayout:
+    """Lay the sentence out at ``width``, breaking inside a word only when it must. D105."""
+
+    layout = QtGui.QTextLayout(text, font)
+    option = QtGui.QTextOption()
+    option.setWrapMode(QtGui.QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+    option.setAlignment(QtCore.Qt.AlignmentFlag.AlignHCenter)
+    layout.setTextOption(option)
+    layout.beginLayout()
+    y = 0.0
+    limit = max(width, 1.0)
+    while True:
+        line = layout.createLine()
+        if not line.isValid():
+            break
+        line.setLineWidth(limit)
+        line.setPosition(QtCore.QPointF(0.0, y))
+        y += line.height()
+    layout.endLayout()
+    return layout
+
+
 def _empty_slot_note(slot: str) -> str:
     """The sentence in an empty slot track. Sw has its own sentence. D104, D105."""
 
@@ -580,7 +665,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._row_plots: list[object] = []
         self._track_headers: list[str] = []
         self._extra_order: list[int] = []
-        self._placeholder_notes: list[QtWidgets.QLabel] = []
+        self._placeholder_notes: list[_TrackSentence] = []
         self._fitting_tracks = False
         self._selected_sample: tuple[int, int] | None = None
         self.setWindowTitle("POLISH")
@@ -717,6 +802,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if watched is self.tracks and event.type() == QtCore.QEvent.Type.Resize:
             self.tracks_note.setGeometry(self.tracks.rect())
             self._place_tracks_stale()
+            self._place_placeholder_notes()
         if watched is self.track_scroll.viewport() and event.type() == QtCore.QEvent.Type.Resize:
             self._fit_track_widths()
         return super().eventFilter(watched, event)
@@ -1395,33 +1481,42 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _clear_placeholder_notes(self) -> None:
         for label in self._placeholder_notes:
+            label._track.vb.sigResized.disconnect(self._place_placeholder_notes)
             label.hide()
             label.setParent(None)
         self._placeholder_notes = []
 
     def _add_placeholder_note(self, plot: object, message: str) -> None:
-        """The empty or hidden sentence, wrapped inside the track. It does not change the layout. D105."""
+        """The empty or hidden sentence, wrapped inside the plotting area. D105.
 
-        label = QtWidgets.QLabel(message, self.tracks)
-        label.setWordWrap(True)
-        label.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-        font = label.font()
-        font.setItalic(True)
-        label.setFont(font)
-        label.setStyleSheet(f"color: {EMPTY_SLOT_INK}; background: transparent;")
-        label.setAttribute(QtCore.Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        The label follows the ViewBox. It does not change the track layout.
+        """
+
+        label = _TrackSentence(message, self.tracks)
         label._track = plot
+        plot.vb.sigResized.connect(self._place_placeholder_notes)
         self._placeholder_notes.append(label)
 
-    def _place_placeholder_notes(self) -> None:
+    def _plotting_rect(self, plot: object) -> QtCore.QRect:
+        """The ViewBox, in the track widget's coordinates, after the layout has settled. D105."""
+
+        viewbox = plot.vb
+        scene_rect = viewbox.parentItem().mapRectToScene(viewbox.geometry())
+        mapped = self.tracks.mapFromScene(scene_rect).boundingRect()
+        left = math.ceil(mapped.left() - 1e-6)
+        top = math.ceil(mapped.top() - 1e-6)
+        right = math.floor(mapped.right() + 1e-6)
+        bottom = math.floor(mapped.bottom() + 1e-6)
+        return QtCore.QRect(left, top, max(right - left, 1), max(bottom - top, 1))
+
+    def _place_placeholder_notes(self, _viewbox: object = None) -> None:
+        """Put each sentence inside its ViewBox. Called again when that area changes size. D105."""
+
         for label in self._placeholder_notes:
-            rect = self.tracks.mapFromScene(label._track.sceneBoundingRect()).boundingRect()
-            label.setGeometry(
-                int(rect.x()) + 8,
-                int(rect.y()) + 24,
-                max(int(rect.width()) - 16, 1),
-                max(int(rect.height()) - 48, 1),
-            )
+            rect = self._plotting_rect(label._track)
+            if rect.width() < 2 or rect.height() < 2:
+                continue
+            label.setGeometry(rect)
             label.show()
 
     def _mnemonic(self, column: int) -> str:
