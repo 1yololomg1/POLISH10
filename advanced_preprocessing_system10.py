@@ -20,6 +20,10 @@ ERROR_TITLE_FILE = "File Error"
 ERROR_TITLE_PROCESSING = "Processing Error"
 ERROR_TITLE_SECURITY = "Security Error"
 ERROR_TITLE_VISUALIZATION = "Visualization Error"
+# This version does not apply borehole, mud, or temperature corrections.
+ENV_CORRECTIONS_NOT_AVAILABLE = (
+    "Environmental corrections are not available in this version. No values were changed."
+)
 
 # === UI CONSTANTS (canonical definitions in ui.constants) ===
 from ui.constants import (  # noqa: E402
@@ -3421,45 +3425,98 @@ class AdvancedPreprocessingApplication(WellLoadingMixin, AppUIMixin):
                 self.status_manager.update_status(f"Conversion error: {str(e)}")
     
     def open_percent_conversion_dialog(self):
-        """Open dialog for manual column selection and conversion."""
+        """Open the percent-to-decimal column dialog.
+
+        The list and its scrollbar sit in their own frame. The window is
+        resizable and opens at 600x500, with Select All and Deselect All.
+        Each row shows that column's loaded unit. Convert Selected and
+        Cancel stay at the bottom at their full size however many columns
+        are listed. Conversion still reads the loaded unit, records v/v on
+        the loaded curve, refreshes statistics and the loaded record, then
+        updates the data display.
+        """
         try:
             if self.current_data is None or self.current_data.empty:
                 messagebox.showwarning("No Data", "Please load data first before opening conversion dialog.")
                 return
-            
+
             dialog = tk.Toplevel(self.root)
             dialog.title("Select Columns for Percent to Decimal Conversion")
             dialog.transient(self.root)
             dialog.grab_set()
-            dialog.resizable(False, False)
-            dialog.geometry("500x400")
-            
-            # Main frame
+            dialog.resizable(True, True)
+            dialog.geometry("600x500")
+
             main_frame = ttk.Frame(dialog, padding=15)
             main_frame.pack(fill='both', expand=True)
-            
-            # Instructions label (will be updated if no columns found)
-            instructions_label = ttk.Label(main_frame, text="Select columns to convert from percent (%) to decimal (v/v):", 
-                     font=('TkDefaultFont', 10, 'bold'))
-            instructions_label.pack(anchor='w', pady=(0, 10))
-            
-            # Create scrollable frame for checkboxes
-            canvas = tk.Canvas(main_frame, highlightthickness=0)
-            scrollbar = ttk.Scrollbar(main_frame, orient="vertical", command=canvas.yview)
+
+            header_frame = ttk.Frame(main_frame)
+            header_frame.pack(fill='x', pady=(0, 10))
+
+            instructions_label = ttk.Label(
+                header_frame,
+                text="Select columns to convert from percent (%) to decimal (v/v):",
+                font=('TkDefaultFont', 10, 'bold'),
+            )
+            instructions_label.pack(anchor='w')
+
+            help_label = ttk.Label(
+                header_frame,
+                text="Columns with % units or fractional family types are pre-selected.",
+                font=('TkDefaultFont', 8),
+                foreground='gray',
+            )
+            help_label.pack(anchor='w', pady=(2, 0))
+
+            checkbox_vars = {}
+            columns_added = 0
+
+            select_controls = ttk.Frame(header_frame)
+            select_controls.pack(fill='x', pady=(8, 0))
+
+            def select_all():
+                for var in checkbox_vars.values():
+                    var.set(True)
+
+            def deselect_all():
+                for var in checkbox_vars.values():
+                    var.set(False)
+
+            select_all_btn = ttk.Button(select_controls, text="Select All", command=select_all, width=12)
+            select_all_btn.pack(side='left', padx=(0, 5))
+
+            deselect_all_btn = ttk.Button(select_controls, text="Deselect All", command=deselect_all, width=12)
+            deselect_all_btn.pack(side='left')
+
+            # Packed on the bottom before the list, so a long column list
+            # scrolls inside canvas_frame and cannot cover these buttons.
+            button_frame = ttk.Frame(main_frame)
+            button_frame.pack(side='bottom', fill='x', pady=(10, 0))
+
+            canvas_frame = ttk.Frame(main_frame)
+            canvas_frame.pack(fill='both', expand=True, pady=(0, 10))
+
+            canvas = tk.Canvas(canvas_frame, highlightthickness=0)
+            scrollbar = ttk.Scrollbar(canvas_frame, orient="vertical", command=canvas.yview)
             scrollable_frame = ttk.Frame(canvas)
-            
+
             def update_scroll_region(event=None):
                 canvas.update_idletasks()
                 canvas.configure(scrollregion=canvas.bbox("all"))
-            
+
             scrollable_frame.bind("<Configure>", update_scroll_region)
-            
+
             canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
             canvas.configure(yscrollcommand=scrollbar.set)
-            
-            # Variables to store checkbox states
-            checkbox_vars = {}
-            columns_added = 0
+
+            def configure_canvas_width(event=None):
+                canvas_width = canvas.winfo_width()
+                if canvas_width > 1:
+                    windows = canvas.find_all()
+                    if windows:
+                        canvas.itemconfig(windows[0], width=canvas_width)
+
+            canvas.bind('<Configure>', configure_canvas_width)
             
             # Create checkboxes for each column
             for col in self.current_data.columns:
@@ -3476,25 +3533,34 @@ class AdvancedPreprocessingApplication(WellLoadingMixin, AppUIMixin):
                 var = tk.BooleanVar(value=is_percent or is_fractional)
                 checkbox_vars[col] = var
                 
-                # Create frame for each checkbox with additional info
                 row_frame = ttk.Frame(scrollable_frame)
-                row_frame.pack(fill='x', padx=5, pady=2)
-                
-                # Checkbox
-                cb = ttk.Checkbutton(row_frame, text=col, variable=var)
-                cb.pack(side='left')
-                
-                # Additional info label
+                row_frame.pack(fill='x', padx=8, pady=3)
+
+                cb = ttk.Checkbutton(row_frame, text=col, variable=var, width=25)
+                cb.pack(side='left', anchor='w')
+
                 info_text = []
                 if is_percent:
                     info_text.append("Unit: %")
                 if is_fractional:
-                    info_text.append("Fractional family")
-                
+                    info_text.append("Fractional")
+
                 if info_text:
-                    info_label = ttk.Label(row_frame, text=f" ({', '.join(info_text)})", 
-                                         foreground='blue', font=('TkDefaultFont', 8))
-                    info_label.pack(side='left', padx=(5, 0))
+                    info_label = ttk.Label(
+                        row_frame,
+                        text=f"({', '.join(info_text)})",
+                        foreground='#0066CC',
+                        font=('TkDefaultFont', 8),
+                    )
+                    info_label.pack(side='left', padx=(8, 0))
+                elif unit:
+                    unit_label = ttk.Label(
+                        row_frame,
+                        text=f"Unit: {unit}",
+                        foreground='gray',
+                        font=('TkDefaultFont', 8),
+                    )
+                    unit_label.pack(side='left', padx=(8, 0))
                 
                 columns_added += 1
             
@@ -3522,11 +3588,6 @@ class AdvancedPreprocessingApplication(WellLoadingMixin, AppUIMixin):
             scrollable_frame.update_idletasks()
             canvas.configure(scrollregion=canvas.bbox("all"))
             
-            # Buttons frame
-            button_frame = ttk.Frame(main_frame)
-            button_frame.pack(fill='x', pady=(15, 0))
-            
-            # Convert selected button
             def convert_selected():
                 selected_cols = [col for col, var in checkbox_vars.items() if var.get()]
                 if not selected_cols:
@@ -3571,22 +3632,35 @@ class AdvancedPreprocessingApplication(WellLoadingMixin, AppUIMixin):
                     else:
                         messagebox.showerror("Conversion Error", f"Error during conversion: {str(e)}")
             
-            convert_btn = ttk.Button(button_frame, text="Convert Selected", command=convert_selected)
+            action_buttons = ttk.Frame(button_frame)
+            action_buttons.pack(side='right')
+
+            convert_btn = self.ui.create_button(
+                action_buttons,
+                text="Convert Selected",
+                command=convert_selected,
+                button_type='primary',
+                width=18,
+            )
             convert_btn.pack(side='left', padx=(0, 10))
-            
-            # Disable convert button if no columns available
+
             if columns_added == 0:
                 convert_btn.config(state='disabled')
-            
-            # Cancel button
-            cancel_btn = ttk.Button(button_frame, text="Cancel", command=dialog.destroy)
+
+            cancel_btn = self.ui.create_button(
+                action_buttons,
+                text="Cancel",
+                command=dialog.destroy,
+                button_type='secondary',
+                width=12,
+            )
             cancel_btn.pack(side='left')
-            
-            # Center dialog on screen
+
             dialog.update_idletasks()
-            x = (dialog.winfo_screenwidth() // 2) - (dialog.winfo_width() // 2)
-            y = (dialog.winfo_screenheight() // 2) - (dialog.winfo_height() // 2)
-            dialog.geometry(f"+{x}+{y}")
+            width, height = 600, 500
+            x = max(0, (dialog.winfo_screenwidth() // 2) - (width // 2))
+            y = max(0, (dialog.winfo_screenheight() // 2) - (height // 2))
+            dialog.geometry(f"{width}x{height}+{x}+{y}")
             
         except Exception as e:
             if self.error_handler:
@@ -10296,7 +10370,8 @@ Your feedback contributes to software quality and reliability.
             elif error_category == "DATA_ERROR":
                 self.show_error_dialog(ERROR_TITLE_DATA, 
                     "Invalid or unidentifiable depth data. Check your input files.\n"
-                    + halt_reason)
+                    + halt_reason
+                    + f"\nDetails: {type(e).__name__}: {e}")
             elif error_category == "FILE_ERROR":
                 self.show_error_dialog(ERROR_TITLE_FILE, 
                     "Unable to access depth data file. Check file permissions and path.\n"
@@ -10346,7 +10421,8 @@ Your feedback contributes to software quality and reliability.
                 # Provide category-specific user feedback
                 if error_category == "DATA_ERROR":
                     self.show_error_dialog(ERROR_TITLE_DATA, 
-                        "Unable to detect geological boundaries. Check gamma ray data quality.")
+                        "Unable to detect geological boundaries. Check gamma ray data quality.\n"
+                        f"Details: {type(e).__name__}: {e}")
                 elif error_category == "MEMORY_ERROR":
                     self.show_error_dialog(ERROR_TITLE_MEMORY, 
                         "Insufficient memory for geological analysis. Try processing smaller datasets.")
@@ -10364,43 +10440,41 @@ Your feedback contributes to software quality and reliability.
         return zones
     
     def _apply_environmental_corrections(self) -> None:
-        """Apply environmental corrections to log data."""
+        """Tell the user this version applies no environmental correction.
+
+        Reached only when apply_env_corrections_var is on. No sample is
+        changed, and no hole size, mud resistivity, or temperature is
+        assumed. The notice is written to the processing log and shown
+        once, then processing continues.
+        """
         self.root.after(0, lambda: self.status_label.config(text="Applying environmental corrections..."))
         self.log_processing("Starting environmental corrections...")
-        
+
         try:
-            # Default well parameters (can be enhanced with actual well data)
-            well_parameters = {
-                'HOLE_SIZE': 8.5,  # inches
-                'MUD_RESISTIVITY': 1.0,  # ohm-m
-                'BHT': 150  # °F
-            }
-            
-            corrected_data, corrections_applied = self.environmental_corrections.apply_environmental_corrections(
-                self.processed_data, 
-                self.curve_info, 
-                well_parameters
-            )
-            self.processed_data = corrected_data
-            self.log_processing(f"Applied environmental corrections: {corrections_applied}")
-            
+            notice = ENV_CORRECTIONS_NOT_AVAILABLE
+            self.log_processing(notice)
+            messagebox.showinfo("Environmental corrections", notice)
         except Exception as e:
             error_category = self.categorize_error(e, "environmental_corrections")
             error_msg = f"[{error_category}] Environmental corrections failed: {e}"
             self.log_processing(f"ERROR: {error_msg}")
-            
-            # Provide category-specific user feedback
+
             if error_category == "DATA_ERROR":
-                self.show_error_dialog(ERROR_TITLE_DATA, 
-                    "Unable to apply environmental corrections. Check well parameters and data quality.")
+                self.show_error_dialog(ERROR_TITLE_DATA,
+                    "Unable to apply environmental corrections. Check well parameters and data quality.\n"
+                    f"Details: {type(e).__name__}: {e}")
             elif error_category == "MEMORY_ERROR":
-                self.show_error_dialog(ERROR_TITLE_MEMORY, 
+                self.show_error_dialog(ERROR_TITLE_MEMORY,
                     "Insufficient memory for environmental corrections. Try processing smaller datasets.")
             else:
                 self.show_error_dialog(ERROR_TITLE_PROCESSING, error_msg)
-            
+
             self.root.after(0, lambda: self.status_label.config(text="Environmental corrections failed - continuing without corrections"))
             self.log_processing("Continuing without environmental corrections...")
+            return
+
+        self.root.after(0, lambda: self.status_label.config(text="Environmental corrections are not available - continuing"))
+        self.log_processing("Continuing without environmental corrections...")
     
     def _chosen_depth_output_unit(self) -> str:
         """The depth unit selected in the window, or the well's own unit."""
@@ -10579,8 +10653,10 @@ Your feedback contributes to software quality and reliability.
                 except Exception as e:
                     self.log_processing(f"Cross-well priors build skipped: {e}")
             
-            # Step 3: Environmental Corrections
-            self._apply_environmental_corrections()
+            # Step 3: Environmental corrections only when that switch is on.
+            # It is off by default. This version applies no correction.
+            if self.apply_env_corrections_var.get():
+                self._apply_environmental_corrections()
             
             # Step 4: Uniformization
             self._uniformize_data()
@@ -11041,7 +11117,8 @@ Your feedback contributes to software quality and reliability.
                 # Provide category-specific user feedback
                 if error_category == "DATA_ERROR":
                     self.show_error_dialog(ERROR_TITLE_DATA, 
-                        "Unable to validate petrophysical relationships. Check data quality and curve correlations.")
+                        "Unable to validate petrophysical relationships. Check data quality and curve correlations.\n"
+                        f"Details: {type(e).__name__}: {e}")
                 elif error_category == "MEMORY_ERROR":
                     self.show_error_dialog(ERROR_TITLE_MEMORY, 
                         "Insufficient memory for petrophysical validation. Try processing smaller datasets.")
@@ -11120,7 +11197,8 @@ Your feedback contributes to software quality and reliability.
                     "Insufficient memory for processing. Try processing smaller datasets or close other applications.")
             elif error_category == "DATA_ERROR":
                 self.show_error_dialog(ERROR_TITLE_DATA, 
-                    "Invalid data format detected. Check your input files and data quality.")
+                    "Invalid data format detected. Check your input files and data quality.\n"
+                    f"Details: {type(e).__name__}: {e}")
             elif error_category == "FILE_ERROR":
                 self.show_error_dialog(ERROR_TITLE_FILE, 
                     "Unable to access data files. Check file permissions and paths.")
