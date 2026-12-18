@@ -37,6 +37,10 @@ TABLE_HEIGHT = 138
 EXPORT_HEIGHT = 72
 DETAIL_HEIGHT = 200
 
+# Going to an item widens a short interval to this many depth steps. UXC5.
+# It is a view length, not a petrophysical threshold.
+GO_TO_MIN_SAMPLES = 200
+
 # Coverage strip. It shares the tracks' row and does not take table height.
 COVERAGE_WIDTH = 200
 COVERAGE_HEADER = 64

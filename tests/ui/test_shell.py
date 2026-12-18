@@ -1143,14 +1143,18 @@ def test_every_binding_acts_or_explains(window, tmp_path: Path, monkeypatch: pyt
     for token, fragment in (
         ("B", "No batch for this item."),
         ("O", "not built yet (P27)"),
-        ("G", "not built yet (P21)"),
-        ("Enter", "not built yet (P20)"),
         ("1", "is not offered"),
         ("X", "is not offered"),
         ("M", "is not offered"),
     ):
         press(token)
         assert fragment in window.statusBar().currentMessage()
+    press("G")
+    assert wording.GO_TO_WHOLE_FILE in window.statusBar().currentMessage()
+    press("Enter")
+    shown = window.queue.selected_finding()
+    assert shown is not None
+    assert shown.message in window.detail_record.visible_text()
     press("D")
     assert window.queue.action_box.currentData() is UserAction.DEFER
     assert QtWidgets.QApplication.focusWidget() is window.queue.reason_edit

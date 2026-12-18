@@ -36,7 +36,7 @@ import pyqtgraph
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from polish.decisions import Session
-from polish.model.states import BlockType, CurveRole, SampleStatus, StageStatus, UserAction
+from polish.model.states import BlockType, CurveRole, IssueDisposition, SampleStatus, StageStatus, UserAction
 from polish.model.words import words
 from polish.render import hit_test
 from polish.tables.loader import load_shipped_tables
@@ -59,7 +59,10 @@ from polish_ui.loading import (
     stamp_load,
 )
 from polish_ui.queue_panel import QueuePanel, usable_actions
-from polish_ui.record import RecordLine, RecordPane, record_lines, sample_line
+from polish_ui.record import RecordLine, RecordPane, finding_record_lines, record_lines, sample_line
+from polish_ui.refusals import refusal_cards
+from polish_ui.refusals_panel import RefusalsPanel
+from polish_ui.subject import subject_interval, subject_words
 from polish_ui.theme import (
     AXIS_COLOUR,
     COVERAGE_WIDTH,
@@ -67,6 +70,7 @@ from polish_ui.theme import (
     DEPTH_AXIS_WIDTH,
     EMPTY_SLOT_INK,
     EXPORT_HEIGHT,
+    GO_TO_MIN_SAMPLES,
     QUEUE_WIDTH,
     RAIL_WIDTH,
     TABLE_HEIGHT,
@@ -628,6 +632,46 @@ def _log_paper_text(label: QtWidgets.QLabel, *, fill: bool) -> None:
     label.setPalette(palette)
 
 
+def _subject_range(interval: tuple[float, float], grid: object) -> tuple[float, float]:
+    """The depth range shown for one subject, kept inside the well. UXC5.
+
+    Ten percent of the span is added above and below. A result shorter than
+    ``GO_TO_MIN_SAMPLES`` depth steps is widened about its centre. The range
+    is never wider than the well, and it is shifted to stay inside it.
+    """
+
+    top, bottom = interval
+    if bottom < top:
+        top, bottom = bottom, top
+    span = bottom - top
+    pad = 0.1 * span
+    low = top - pad
+    high = bottom + pad
+    values = numpy.asarray(grid, dtype=float)
+    steps = numpy.diff(values)
+    if steps.size:
+        step = float(numpy.median(steps))
+        minimum = GO_TO_MIN_SAMPLES * step
+        if step > 0 and (high - low) < minimum:
+            centre = (low + high) / 2.0
+            half = minimum / 2.0
+            low = centre - half
+            high = centre + half
+    well_low = float(numpy.min(values))
+    well_high = float(numpy.max(values))
+    if high - low >= well_high - well_low:
+        return well_low, well_high
+    if low < well_low:
+        shift = well_low - low
+        low += shift
+        high += shift
+    if high > well_high:
+        shift = high - well_high
+        low -= shift
+        high -= shift
+    return low, high
+
+
 def _quantity(value: object) -> str:
     if value is None:
         return "not recorded"
@@ -736,11 +780,20 @@ class MainWindow(QtWidgets.QMainWindow):
         self.queue.review.cancelled.connect(self.queue.tree.setFocus)
         self.queue.rerun_button.clicked.connect(self.rerun)
         self.queue.rerun_button.setEnabled(False)
+        self.queue.tree.currentItemChanged.connect(self._finding_chosen)
+        self.refusals = RefusalsPanel()
+        self.refusals.finding_selected.connect(self._refusal_chosen)
+        self.tabs = QtWidgets.QTabWidget()
+        self.tabs.setDocumentMode(True)
+        self.tabs.addTab(self.queue, "Findings (0)")
+        self.tabs.addTab(self.refusals, f"{words(IssueDisposition.DECLINED_BY_POLISH)} (0)")
+        self.queue.items_changed.connect(self._retitle_tabs)
+        self.refusals.count_changed.connect(self._retitle_tabs)
         self.queue_region = QtWidgets.QWidget()
         self.queue_region.setFixedWidth(QUEUE_WIDTH)
         region = QtWidgets.QVBoxLayout(self.queue_region)
         region.setContentsMargins(0, 0, 0, 0)
-        region.addWidget(self.queue, 1)
+        region.addWidget(self.tabs, 1)
         region.addWidget(self.detail_record)
 
         track_row = QtWidgets.QWidget()
@@ -937,6 +990,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.depth_summary.setText("Depth axis: not run.")
         self.depth_summary.setToolTip("")
         self.queue.set_items((), None, ())
+        self.refusals.set_cards((), {}, announce=False)
+        self.tabs.setCurrentIndex(0)
         self.queue.set_form_enabled(False, _LOAD_REASON)
 
     def show_result(self, result: LoadResult) -> None:
@@ -958,13 +1013,22 @@ class MainWindow(QtWidgets.QMainWindow):
         if result.run is not None:
             session = result.run.session_load.session
             self._stamp = stamp_load(result.run)
-            self.queue.set_items(session.findings, session, curves)
+            findings = session.findings
+            self.queue.set_items(findings, session, curves)
         elif result.partial is not None:
             self._stamp = None
-            self.queue.set_items(result.partial.findings, None, curves)
+            findings = result.partial.findings
+            self.queue.set_items(findings, None, curves)
         else:
             self._stamp = None
+            findings = ()
             self.queue.set_items((), None, curves)
+        self.refusals.set_cards(
+            refusal_cards(findings, result.run),
+            {item.id: item for item in findings},
+            announce=False,
+        )
+        self.tabs.setCurrentIndex(0)
         if result.run is not None:
             self.coverage.show_run(result.run)
         else:
@@ -1688,6 +1752,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self._view_stale = frozenset()
             self._paint_view()
             self.queue.clear_out_of_date()
+            self.refusals.clear_out_of_date()
             self.queue.set_pending_count(self._recorded_since_run)
             return None
         before = {item.decision_id for item in self._result.run.session_load.session.decisions}
@@ -1700,6 +1765,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self._view_stale = frozenset()
             self._paint_view()
             self.queue.clear_out_of_date()
+            self.refusals.clear_out_of_date()
             self._show_rail(self._statuses(self._result))
             self.queue.set_pending_count(self._recorded_since_run)
             return f"Could not check what is out of date. {exc}"
@@ -1707,6 +1773,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self._view_stale = frozenset()
             self._paint_view()
             self.queue.clear_out_of_date()
+            self.refusals.clear_out_of_date()
             self._show_rail(self._statuses(self._result))
             self.queue.set_pending_count(self._recorded_since_run)
             return None
@@ -1715,6 +1782,7 @@ class MainWindow(QtWidgets.QMainWindow):
             statuses[number] = StageStatus.STALE
         self._show_rail(statuses)
         self.queue.mark_out_of_date(report.stale_stages, report.causes)
+        self.refusals.mark_out_of_date(report.stale_stages, report.causes)
         self.queue.show_impact("\n".join(_impact_lines(report)))
         self._view_stale = frozenset(report.stale_stages)
         self._paint_view()
@@ -1798,6 +1866,9 @@ class MainWindow(QtWidgets.QMainWindow):
         if prompt is not None:
             self.statusBar().showMessage(f"{binding.action} is not built yet ({prompt}).")
             return
+        if token == "Enter" and getattr(binding, "acts_in", "") == "findings list":
+            self._show_finding_record()
+            return
         self._do_built(token)
 
     def _key_needs_finding(self, token: str) -> bool:
@@ -1832,6 +1903,11 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         if token == "M":
             self._arm(UserAction.MAP_EXPLICITLY, self.queue.family_box)
+            return
+        if token == "G":
+            finding = self.queue.selected_finding()
+            if finding is not None:
+                self._go_to_subject(finding, explain=True)
             return
         if token == "Z":
             self._full_well()
@@ -2062,6 +2138,83 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         rect = self._plots[0][0].getViewBox().viewRect()
         self.coverage.set_shown_depths(float(min(rect.top(), rect.bottom())), float(max(rect.top(), rect.bottom())))
+
+    def _retitle_tabs(self, *_args: object) -> None:
+        """Keep both tab counts visible, including zero. D106."""
+
+        findings = len(self.queue.findings_shown())
+        self.tabs.setTabText(0, f"Findings ({findings})")
+        declined = words(IssueDisposition.DECLINED_BY_POLISH)
+        self.tabs.setTabText(1, f"{declined} ({self.refusals.count()})")
+
+    def _finding_chosen(self, _current: object, _previous: object) -> None:
+        """Selecting a finding goes to its subject. Nothing is recorded. UXC5."""
+
+        finding = self.queue.selected_finding()
+        if finding is None:
+            return
+        self._go_to_subject(finding, explain=False)
+
+    def _refusal_chosen(self, finding: object) -> None:
+        """Selecting a refusal card goes to its subject. Nothing is recorded. D106, UXC5."""
+
+        if finding is None:
+            return
+        self._go_to_subject(finding, explain=False)
+
+    def _show_finding_record(self) -> None:
+        """Show the selected item in the record pane. Focus stays in the list. D100, UXC5.
+
+        The session is the one a decision would be recorded against, so a
+        decision saved a moment ago is already in the record.
+        """
+
+        finding = self.queue.selected_finding()
+        if finding is None:
+            self.statusBar().showMessage("Select a finding first.")
+            return
+        run = None if self._result is None else self._result.run
+        session = self._saved
+        if session is None and run is not None:
+            session = run.session_load.session
+        self.detail_record.show_lines(finding_record_lines(finding, session, run, self.queue.curve_names()))
+        self.queue.tree.setFocus()
+
+    def _go_to_subject(self, finding: object, explain: bool) -> None:
+        """Move the depth view to this item, or say why it cannot. UXC5, D100.
+
+        Presentation only. With no interval and ``explain`` false, the view
+        stays and the status bar is left as it is.
+        """
+
+        run = None if self._result is None else self._result.run
+        tracks = self._tracks_drawn()
+        interval = subject_interval(finding, run)
+        if explain and not tracks:
+            self.statusBar().showMessage(wording.GO_TO_NO_TRACKS)
+            return
+        if interval is None:
+            if explain:
+                text = subject_words(finding, run, self.queue.curve_names())
+                if text.endswith(wording.NO_MEASURED_SAMPLES):
+                    self.statusBar().showMessage(wording.GO_TO_NO_SAMPLES)
+                else:
+                    self.statusBar().showMessage(wording.GO_TO_WHOLE_FILE)
+            return
+        if not tracks or run is None or run.ingest.dataset is None:
+            return
+        low, high = _subject_range(interval, run.ingest.dataset.grid.values)
+        self._plots[0][0].setYRange(low, high, padding=0)
+
+    def _tracks_drawn(self) -> bool:
+        """True when Depth Axis completed and the tracks were drawn. D88, UXC5."""
+
+        run = None if self._result is None else self._result.run
+        if run is None or run.depth is None or run.depth.status is not StageStatus.COMPLETE:
+            return False
+        if run.ingest.dataset is None:
+            return False
+        return bool(self._plots)
 
     def _zoom_depth(self, factor: float) -> None:
         """Zoom every track about the centre of its view. Presentation only. UXC5, D100."""

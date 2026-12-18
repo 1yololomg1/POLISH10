@@ -52,8 +52,11 @@ def _not_affected_lines(review) -> list[str]:
 def test_the_strip_review_records_one_decision_and_refuses_it_while_out_of_date(
     window, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
+    facts = json.loads((Path(__file__).resolve().parents[1] / "golden" / "159-19A_LFP.facts.json").read_text(encoding="utf-8"))
+    lfp_count = sum(1 for curve in facts["curves"] if str(curve["mnemonic"]).startswith("LFP_"))
     path = _copy_lfp(tmp_path)
     window.open_path(path)
+    assert QtWidgets.QApplication.activeModalWidget() is None
     assert window.queue.select_finding(_finding(window, "prefix_group").id)
     detail = window.queue.detail.toPlainText()
     assert "Strip LFP_ from these curves: batch review (B)" in detail
@@ -69,7 +72,9 @@ def test_the_strip_review_records_one_decision_and_refuses_it_while_out_of_date(
     _press(window.queue.tree, "B")
     review = window.queue.review
     assert review.isVisible()
+    assert QtWidgets.QApplication.activeModalWidget() is None
     members = review.member_checks()
+    assert len(members) == lfp_count
     family = _family_boxes(review)
     plain = _plain_boxes(review)
     assert len(family) + len(plain) == len(members)
@@ -88,7 +93,9 @@ def test_the_strip_review_records_one_decision_and_refuses_it_while_out_of_date(
     for _member_id, box in family[:3]:
         box.setChecked(False)
     assert review.apply_button.text() == f"Apply to {len(members) - 3} curves"
+    assert QtWidgets.QApplication.activeModalWidget() is None
     _press(window, "Esc")
+    assert QtWidgets.QApplication.activeModalWidget() is None
     assert not review.isVisible()
     assert not session_path(path).exists()
     window.queue.select_finding(_finding(window, "prefix_group").id)
@@ -108,7 +115,9 @@ def test_the_strip_review_records_one_decision_and_refuses_it_while_out_of_date(
         return load_well(file_path, **kwargs)
 
     monkeypatch.setattr("polish_ui.window.load_well", spy)
+    assert QtWidgets.QApplication.activeModalWidget() is None
     review.apply_button.click()
+    assert QtWidgets.QApplication.activeModalWidget() is None
     assert calls == []
     payload = json.loads(session_path(path).read_text(encoding="utf-8"))
     assert len(payload["decisions"]) == 1
@@ -140,7 +149,9 @@ def test_the_strip_review_records_one_decision_and_refuses_it_while_out_of_date(
     )
     assert _contains_code(review_text, codes) is None
     _press(window, "Esc")
+    assert QtWidgets.QApplication.activeModalWidget() is None
     _press(window.queue.tree, "Ctrl+R")
+    assert QtWidgets.QApplication.activeModalWidget() is None
     assert calls
     by_mnemonic = {}
     for row in range(window.table.rowCount()):

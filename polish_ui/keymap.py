@@ -78,7 +78,7 @@ BINDINGS: tuple[Binding, ...] = (
         None,
     ),
     Binding(("K", "↑"), "findings list", "Previous finding", None),
-    Binding(("Enter",), "findings list", "Open the item's record", "P20"),
+    Binding(("Enter",), "findings list", "Open the item's record", None),
     Binding(("A",), "findings list", "Acknowledge: recorded at once", None),
     Binding(
         ("1", "2", "3", "4", "5", "6", "7", "8", "9"),
@@ -91,7 +91,7 @@ BINDINGS: tuple[Binding, ...] = (
     Binding(("D",), "findings list", "Defer: cursor to the reason box", None),
     Binding(("B",), "findings list", "Batch review for this item's group", None),
     Binding(("O",), "findings list", "Overlay on or off", "P27"),
-    Binding(("G",), "findings list", "Go to the item's depth", "P21"),
+    Binding(("G",), "findings list", "Go to the item's depth", None),
     Binding(("Z",), "findings list", "Full-well view", None),
     Binding(("+", "−"), "findings list", "Zoom the depth axis in or out by 2, about the centre of the view", None),
     Binding(("[", "]"), "findings list", "Previous / next stage in the rail", None),

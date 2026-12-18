@@ -21,7 +21,7 @@ This document adds exactly two handles and nothing else:
 - **OD-nn** — an open decision listed in Part 1
 - **Pnn** — a Cursor prompt in Part 5
 
-Everything else keeps the handle its source document gave it: **Stage 0–10**, **D1–D105**, **F1–F19**, **UXC1–UXC10**, **DEP-UX-nn**, **C1–C7**. No "Phase" numbers appear here — milestones are named, not numbered, because the contracts document and the supplement each already have a different "Phase 0" (see OD-08).
+Everything else keeps the handle its source document gave it: **Stage 0–10**, **D1–D106**, **F1–F19**, **UXC1–UXC10**, **DEP-UX-nn**, **C1–C7**. No "Phase" numbers appear here — milestones are named, not numbered, because the contracts document and the supplement each already have a different "Phase 0" (see OD-08).
 
 Slots in prompts look like **⟦OD-nn: …⟧**. A prompt with an unfilled slot is not ready to send.
 
@@ -225,7 +225,7 @@ A second-opinion review of this plan agreed with the sequencing and architecture
 | **OD-22** | Can a batch decision become a reusable local rule? | You | P13, P15 | **ANSWERED (dad 1.2, 3.2):** yes, as an explicit "all wells" choice |
 | **OD-23** | D15 — licensing: when, and what an invalid licence permits | You | P30 | Not before the read-only milestone |
 | **OD-24** | Obtain CWLS LAS 2.0 document | You | P08 (hardening), P29 | Get it before P29. D67 is now RESOLVED from the 16 Sept follow-up (accept irregular, no invented step) |
-| **OD-25** | Visual design — brief §10 Q1 decided by D104; Q2 and Q8 decided by D105; Q3 still open | You / design session | P19, P20, P27 | Q1 decided by D104. Q2 and Q8 decided by D105. Q3 still open |
+| **OD-25** | Visual design — brief §10 Q1 decided by D104; Q2 and Q8 decided by D105; Q5 and Q6 decided by D106; Q3 still open | You / design session | P19, P20, P21, P27 | Q1 decided by D104. Q2 and Q8 decided by D105. Q5 and Q6 decided by D106. Q3 still open |
 | **OD-26** | Commit the four real-well fixtures? LFS? | You | P02, P07 | **DONE:** fixtures in Git LFS; FORCE 2020 wells clear (NLOD 2.0 / CC-BY-4.0); Volve wells' commercial use unresolved |
 | **OD-27** | What does a read-only release export? | You | P22 | Report + JSON + **QC images** (dad 4.5) + session file |
 | **OD-28** | Which derivation equations are in v1? | Dad | P24 | — |
@@ -374,7 +374,7 @@ These go to your dad. None blocks scaffolding; each blocks a specific piece. Whi
 - **OD-22** — **Answered by dad (1.2, 3.2): users want an explicit "this well / all wells" choice.** Scope persistence. UXC4 offers "a reusable local rule" as a scope. The brief's anti-pattern list forbids "settings that persist invisibly between wells". A batch mapping saved to the local table (D37/D38) persists across wells *by design*. Proposal: allowed only as an explicit "create local rule" action, recorded at tier User-defined, visible wherever it fires.
 - **OD-23 (D15)** — when licensing lands, and what an invalid or expired licence permits (nothing? read-only?). Needs F11's clock-rollback guard.
 - **OD-24** — obtain the CWLS LAS 2.0 document. D65, D66, D68 are only PARTIAL (corroborated by other implementations); D67 is fully unverified.
-- **OD-25** — visual design. Brief §10 **Q1** (coverage-track visual language) is decided by D104. **Q2** (curve selection) and **Q8** (density) are decided by D105. Still open: **Q3** two values at one depth. If UXC items are adopted: Q4 is answered by UXC3, Q5 partly by supplement §4.1, Q6 by UXC7, Q7 by UXC4.
+- **OD-25** — visual design. Brief §10 **Q1** (coverage-track visual language) is decided by D104. **Q2** (curve selection) and **Q8** (density) are decided by D105. **Q5** and **Q6** are decided by D106. Still open: **Q3** two values at one depth. Q4 is answered by UXC3. Q7 is answered by UXC4.
 - **OD-26** — the four real-well fixtures in `tests/fixtures/` are **untracked** (8.8 MB, 5.9 MB, 3.1 MB, 12.2 MB). `git lfs` 3.6.1 is installed. Check each file's licence permits keeping it in a private repo, and note GitHub applies LFS storage and bandwidth quotas. KEOUGH lives in `Downloads`, not the repo.
 - **OD-27** — **Recommendation after dad's 4.5 ("no QC images"): a read-only export writes the describe report, its JSON, QC images, and the session file.** D17 says export writes two files. In a read-only release nothing is altered, so what's the "processed" file? Options: report + JSON manifest only; or a LAS carrying annotations and status curves with every value untouched.
 
@@ -525,7 +525,7 @@ but was invented is the worst possible defect.
 
 ## Governing documents (in docs/governing/)
 - POLISH_pipeline_contracts.md — invariants C1–C7
-- POLISH_decision_register.md — decisions D1–D105, findings F1–F19
+- POLISH_decision_register.md — decisions D1–D106, findings F1–F19
 - POLISH_design_brief.md — interface intent
 - POLISH_UIUX_cohesion_supplement.md — UXC items (adopted: UXC1–UXC10, all ten)
 - POLISH_build_plan.md — open decisions OD-nn, prompts Pnn
@@ -2694,9 +2694,11 @@ UXC3, UXC4, UXC7; supplement §4.1–§4.3.
    Only actions from permitted_actions(block_type) are shown — no disabled
    "accept anyway" buttons, no hidden ones. Wording from the UXC2 table.
    Selecting an item scrolls the depth view to its subject (presentation only).
+   Built with P21 (18 Dec 2026): selecting an item goes to its depth, and G does it on demand.
 
 2. Keyboard traversal per the keymap: next, previous, open record, and each permitted
    action. A user can work the whole queue without the mouse.
+   Built with P21 (18 Dec 2026): Enter opens the item's record. The queue can be worked from the keyboard.
 
 3. Rationale entry is inline (no dialog) where the action requires it.
 
@@ -2709,7 +2711,8 @@ UXC3, UXC4, UXC7; supplement §4.1–§4.3.
 5. Refusals panel (UXC7): every refusal and non-eligibility as a completed,
    evidence-backed outcome — what was not done, why, where, whether the raw
    measurement remains visible, and whether it blocks export or only the method.
-   Not styled as errors. ⟦OD-25: how it earns prominence — layout choice⟧.
+   Not styled as errors. Decided by D106.
+   Built with P21 (18 Dec 2026).
 
 6. Staleness (UXC3), in three places: the stage rail (STALE); each affected queue item
    and view (marked non-current, prior result still visible); a persistent impact
@@ -2724,8 +2727,9 @@ a structural finding shows no disposition controls; traversal and every permitte
 action work from the keyboard alone; Scenario 4 (supplement Part F) end to end in the
 UI on the LFP fixture — one batch, exact count computed from golden facts, exclusions
 work, one record, no per-curve dialogs; Scenario 3 end to end — changing a unit
-decision shows STALE in all three places and blocks export in the readiness summary;
-refusals panel renders a scientific-precondition refusal (synthetic) with all UXC7
+decision shows STALE in all three places and blocks export in the readiness summary.
+The export readiness part of Scenario 3 is P22.
+Refusals panel renders a scientific-precondition refusal (synthetic) with all UXC7
 fields.
 Report in the standard format, with screenshots to docs/review/P21/.
 ````
@@ -3180,7 +3184,7 @@ A key whose action is not offered, or not built yet, says why in the status bar.
 |---|---|---|---|
 | J / ↓ | findings list | Next finding (skips group headings; with nothing selected, the first) | P18b |
 | K / ↑ | findings list | Previous finding | P18b |
-| Enter | findings list | Open the item's record | P20 |
+| Enter | findings list | Open the item's record | P21 |
 | A | findings list | Acknowledge: recorded at once | P18b |
 | 1–9 | findings list | Choose option n: selects it, cursor to the reason box | P18b |
 | X | findings list | Reject POLISH's proposal: cursor to the reason box | P18b |

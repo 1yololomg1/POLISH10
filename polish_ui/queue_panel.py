@@ -76,6 +76,7 @@ class QueuePanel(QtWidgets.QWidget):
     decision_requested = QtCore.Signal(object, object, dict)
     batch_requested = QtCore.Signal()
     batch_commit_requested = QtCore.Signal(object, object, str)
+    items_changed = QtCore.Signal()
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
@@ -133,6 +134,11 @@ class QueuePanel(QtWidgets.QWidget):
         form.addRow("Reason", self.reason_edit)
         form.addRow(self.record_button)
         self._form_layout = form
+        # View-only items hide the form. Keeping its size holds the detail
+        # pane in the same place for every block type (supplement 4.1).
+        form_policy = self.form.sizePolicy()
+        form_policy.setRetainSizeWhenHidden(True)
+        self.form.setSizePolicy(form_policy)
 
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -157,6 +163,9 @@ class QueuePanel(QtWidgets.QWidget):
         pending_layout.addWidget(self.rerun_button)
         pending_layout.addWidget(self.go_to_items_button)
         layout.addWidget(pending_row)
+        # One height for every finding, so the detail pane does not move when
+        # a finding shows fewer fields or none (supplement 4.1).
+        self.form.setFixedHeight(self.form.sizeHint().height())
         self._show_current(None, None)
 
     def set_items(
@@ -199,6 +208,7 @@ class QueuePanel(QtWidgets.QWidget):
                 group.addChild(child)
             group.setExpanded(True)
         self._show_current(None, None)
+        self.items_changed.emit()
 
     def _finding_item(self, finding: FindingRecord, state: IssueDisposition) -> QtWidgets.QTreeWidgetItem:
         """One finding row: disposition words in the text, the code on the tooltip. D100."""
@@ -306,6 +316,11 @@ class QueuePanel(QtWidgets.QWidget):
                 if state is IssueDisposition.UNDISPOSITIONED:
                     return finding.id
         return None
+
+    def curve_names(self) -> dict[int, str]:
+        """Column to the original mnemonic, as the rows name curves. D100."""
+
+        return dict(self._mnemonics)
 
     def selected_finding(self) -> FindingRecord | None:
         """The finding on the selected row, or None when a heading or nothing is selected."""
@@ -486,7 +501,7 @@ class QueuePanel(QtWidgets.QWidget):
         finding, state = selected
         offered, notes = usable_actions(finding)
         if self._session is None:
-            offered, notes = (), ("No session is open for this file, so no decision can be recorded.",)
+            offered, notes = (), (wording.NO_SESSION_OPEN,)
         may_do: list[str] = [words(action) for action in offered] + list(notes)
         if finding.check == "prefix_group":
             prefix = finding.evidence.as_dict().get("prefix")

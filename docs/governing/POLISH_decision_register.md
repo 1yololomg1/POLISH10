@@ -1,4 +1,4 @@
-# POLISH — Decision Register (D1–D105)
+# POLISH — Decision Register (D1–D106)
 
 **Compiled 13 September 2026. Revision 2** — external review folded in.
 Companion document to the four-pass review.
@@ -285,7 +285,13 @@ narrow to hold it. A reviewer should weight scepticism accordingly.
 | D104 | Coverage strip (OD-25 Q1; brief 4.3, 4.4, 7.1, 7.2, 10 Q1; amends D70). A strip 200 px wide (COVERAGE_WIDTH) sits to the left of the log tracks, in one row with them, and replaces the 72 px coverage band so the tracks gain that height. TABLE_HEIGHT stays 138. The strip has a fixed 64 px header, a drawing area that always shows the whole well from top to bottom over the grid's depth range, and a fixed-height legend. Nothing the strip does moves the tracks. Columns, left to right, match Stage 2 family_id, never the mnemonic. Each slot holds every matching curve in file order, one column per curve: DTP is SONIC_COMPRESSIONAL; DTS is SONIC_SHEAR; Density is BULK_DENSITY; Porosity is NEUTRON_POROSITY, NEUTRON_COMPENSATED, NEUTRON_EPITHERMAL, NEUTRON_DUAL, and NMR_POROSITY; Sw is none, because families.json has no water-saturation family; GR is GAMMA_RAY_TOTAL; ILD is RESISTIVITY_DEEP, so a substitute such as LLD, RT, or AT90 is headed with its own mnemonic; Caliper is CALIPER. A slot with no curve is one empty column headed with the slot name. Its tooltip says no curve of that kind is in the file. The Sw tooltip says POLISH has no water-saturation family yet, so it cannot find Sw. After the slots, one stack headed "Other N" holds every other curve. The curve whose Stage 2 role is INDEX gets no column. Columns share the 200 px and are at least 12 px wide. When they need more, the strip scrolls sideways inside its own width. The scrollbar's height is reserved from the start, so the drawing area never changes height. Stacking is presentation only (UXC5). Right-click a column header: Stack onto lists the other columns; the moved column joins the target; the stack keeps the target's place and the columns to its right close up. On a stack, Show curves lists its members, each with Pull out. A pulled-out curve gets its own column right after the Caliper slot, in the order pulled. A stack the user made is headed "k curves". View menu Reset coverage columns returns to the opening arrangement. The arrangement resets when a file opens. It is never written to any file, and it calls no engine function that changes state. Each column is a 3 px left gutter plus a body, one reading per pixel row, full-well truth only (UXC6, D73 as revised by F12, D74). A measured value is a solid body in the curve's colour (curve_colour). Invalid values are drawn as measured. A stack uses STACK_COLOUR #C8C8C8 because a stack has no single identity (D72). A gap inside the logged interval, any absent span whose class is not OUTSIDE_INTERVAL (AMBIGUOUS, DROPOUT, or TOOL_ABSENCE_EVIDENCED), is a white body with black 1 px diagonal lines every 3 px. Not logged here (OUTSIDE_INTERVAL) is a white body with no lines. Any CREATED, CHANGED, or RESAMPLED sample in the row blackens the gutter for that row, and otherwise the gutter is white, so the mark stays visible on a black caliper column. In one row, gap beats measured and measured beats not logged. A stack row shows a gap if any member has one, else measured if any member has a measured sample, else not logged. Its gutter is black if any member is changed. The per-row computation lives in polish/render and imports no toolkit. Gap classes come from CurveValidity.summaries. The changed flag comes from bin_curve, fed the statuses in CurveValidity.samples. Both use one depth-to-pixel helper, so there is no second decimation. The widget paints only what the model returns. Headers are the mnemonic rotated 90 degrees and cut to fit the 64 px band. The tooltip carries the full mnemonic, the slot name, and the family words. Empty slots show the slot name. Stacks show "Other N" or "k curves". Every state named in the legend and the readout is words() of its SampleStatus or GapClass. Any new sentence lives in polish_ui/wording.py. Hovering the drawing area puts the curve, the depth, and the state words in the existing readout. On a stack it names the members with a gap at that row, up to five, then "and k more". When tracks are shown, clicking a depth centres them there at their current span, and a 2 px black frame across the strip marks the depth range they show, following zoom and pan. With no tracks shown, clicking does nothing and there is no frame. The strip draws as soon as Stage 4 completes, with no settings. When Stage 4 did not run, it shows a one-line note, as the tracks do. When the tracks show their out-of-date note, the strip shows it too. What the full-well strip leaves out: the body does not separate created, changed, resampled, and invalid, and it does not draw marker shape or line style. Finer distinctions, invalid values, and other detail are in the hover readout of the log tracks. Choosing log tracks from the strip is P20 (OD-25 Q2). Refused gaps are not built. A refused gap would be a black cross-hatch body. Stage 4 cannot produce one, because GapRecord requires fill_outcome NOT_REQUESTED (s04_validity.py). That encoding stays unbuilt until a later stage can produce a refused gap. | AC | NEW - owner AC, 16 Dec 2026. |
 | D105 | Log tracks (OD-25 Q2 and Q8; brief 4.2, 4.3, 4.6, 7.1, 7.2, 7.6). This settles the missing-default-track question without the domain expert's answer. When a file opens, the tracks mirror the coverage strip's slot columns, in that order, using arrangement.SLOTS as the one definition: one track per curve in each slot (DTP, DTS, Density, Porosity, Sw, GR, ILD, Caliper) and one empty track per empty slot. An empty track is headed with the slot name in grey italics. Its plot area says no curve of that kind is in the file, or the water-saturation sentence for Sw. The Other stack opens with no tracks. Every track in the row, empty or not, shares one depth range. The first track carries the depth values, even when it is empty. The list the hover, the click, the zoom, and the strip frame use is the curve tracks only. A track is chosen in three ways that stay in step: the Show box in the curve table, Show as track or Hide track on a strip column that is one curve, and the same actions beside Pull out in a stack's Show curves list. Neither action is offered on an empty slot or on a stack. Slot tracks come first, in strip order, then other shown curves in the order shown. Hiding a slot curve leaves its track in place, empty, headed with the slot name and saying the curve is hidden, so no other track moves. Hiding any other track removes it. Choosing tracks is presentation only. Tracks share the track area's width equally and are each at least 60 px (TRACK_MIN_WIDTH). When they need more, the track area scrolls sideways inside itself. The strip, the readout, and the queue do not move. A track shows at most 3 value ticks. | AC | NEW - owner AC, 16 Dec 2026. AMENDED by P20b: depth values are in their own column left of the tracks, not in the first track. |
 
-*(Register ends at D105. See the Count section below for verified tallies. The
+## 23. Added 18 December 2026 (P21)
+
+| ID | Decision | Source | Status |
+|---|---|---|---|
+| D106 | Refusals panel and queue hierarchy (OD-25 brief 10 Q5 and Q6; brief 4.7; UXC7). Q5: the queue keeps supplement 4.1's item anatomy as built. Q6: refusals sit in a second tab of the queue region, 'Not done by POLISH (N)', with the count always shown. There is one card for each structural refusal, scientific-precondition refusal, curve not validated, and gap that will not be filled. Every card has the UXC7 shape: what was not done, interval or curve, reason, result (including whether the raw measurement stays visible), and export effect. Cards are not styled as errors. Selecting a card goes to its depth. | AC | NEW - owner AC, 18 Dec 2026. |
+
+*(Register ends at D106. See the Count section below for verified tallies. The
 "44 decisions" figure in the four-pass review was an estimate stated as a count
 and is wrong.)*
 
@@ -297,7 +303,7 @@ Verified by parsing this document, not estimated.
 
 | | Count |
 |---|---|
-| **Total register entries** | **105** (D1–D105, continuous, plus struck D20a) |
+| **Total register entries** | **106** (D1–D106, continuous, plus struck D20a) |
 | Decisions made during the project week | 82 |
 | Added by the internal four-pass review | 2 (D41, D42) |
 | Added by external review | 4 (D85–D88) |
@@ -308,7 +314,7 @@ Verified by parsing this document, not estimated.
 | Source | Count |
 |---|---|
 | DESIGN — Claude's proposals, unchallenged | 58 |
-| AC — project owner | 33 |
+| AC — project owner | 34 |
 | DAD — domain expert | 7 |
 | REVIEW — external review | 4 |
 | REPO — verified in code | 3 |
@@ -319,7 +325,7 @@ Verified by parsing this document, not estimated.
 |---|---|
 | — not flagged | 55 |
 | REVISE | 14 |
-| NEW | 23 |
+| NEW | 24 |
 | RESOLVED | 7 |
 | OPEN | 2 |
 | PARTIAL | 3 |
@@ -329,7 +335,7 @@ Verified by parsing this document, not estimated.
 
 Counts parsed from the table rows, not tallied by hand. All three CONFLICT rows
 from revision 1 are now RESOLVED, plus D8. D12 Part Two is RESOLVED (CLOSED 23 Sept).
-D13 and D67 are RESOLVED from the domain-expert follow-up (16 Sept). D89 is NEW. D90 is NEW. D91 is NEW. D92 is NEW. D93 is NEW. D94 is NEW. D95 is NEW. D96 is NEW. D97 is NEW. D98 is NEW. D99 is NEW. D100 is NEW. D101 is NEW. D102 is NEW. D103 is NEW. D104 is NEW. D105 is NEW.
+D13 and D67 are RESOLVED from the domain-expert follow-up (16 Sept). D89 is NEW. D90 is NEW. D91 is NEW. D92 is NEW. D93 is NEW. D94 is NEW. D95 is NEW. D96 is NEW. D97 is NEW. D98 is NEW. D99 is NEW. D100 is NEW. D101 is NEW. D102 is NEW. D103 is NEW. D104 is NEW. D105 is NEW. D106 is NEW.
 D20a is struck and excluded from these counts.
 
 ### Findings

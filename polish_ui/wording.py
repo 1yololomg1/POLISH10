@@ -41,10 +41,28 @@ __all__ = [
     "CURVE_HIDDEN",
     "EMPTY_SLOT_IS_NOT_OUTSIDE",
     "NO_DECISION_FOR_CURVE",
+    "NO_DECISION_FOR_ITEM",
+    "NO_SESSION_OPEN",
+    "REPLACED_BY_LATER",
+    "HELD_EVIDENCE_CHANGED",
     "LEFT_OUT_OF_DECISION",
     "NO_USER_ACTION",
     "NO_OPTION_CHOSEN",
     "SELECT_A_SAMPLE",
+    "WHOLE_FILE",
+    "NO_MEASURED_SAMPLES",
+    "GO_TO_NO_TRACKS",
+    "GO_TO_NO_SAMPLES",
+    "GO_TO_WHOLE_FILE",
+    "REFUSAL_RESULT_STRUCTURAL",
+    "REFUSAL_RESULT_KEPT",
+    "REFUSAL_RESULT_GAP",
+    "REFUSAL_GAP_TITLE",
+    "REFUSALS_NONE",
+    "REFUSAL_INTERVAL",
+    "REFUSAL_REASON",
+    "REFUSAL_RESULT_LABEL",
+    "REFUSAL_EXPORT",
     "CHOSEN_UNIT_NOT_RECORDED",
     "UNIT_NOT_RECORDED",
     "chosen_unit_label",
@@ -283,10 +301,30 @@ EMPTY_SLOT_IS_NOT_OUTSIDE = (
     "An empty slot has a grey italic header and a light grey outline. That is not outside the logged interval."
 )
 NO_DECISION_FOR_CURVE = "No decision recorded for this curve."
+NO_DECISION_FOR_ITEM = "No decision recorded for this item yet."
+NO_SESSION_OPEN = "No session is open for this file, so no decision can be recorded."
+REPLACED_BY_LATER = "Replaced by a later decision."
+HELD_EVIDENCE_CHANGED = "Held: the evidence changed after this was recorded."
 LEFT_OUT_OF_DECISION = "This curve was left out of that decision."
 NO_USER_ACTION = "No user action."
 NO_OPTION_CHOSEN = "No option was chosen."
 SELECT_A_SAMPLE = "Select a sample on a track."
+WHOLE_FILE = "the whole file"
+NO_MEASURED_SAMPLES = "no measured samples"
+GO_TO_NO_TRACKS = "No tracks are drawn for this file."
+GO_TO_NO_SAMPLES = "This curve has no measured samples, so there is no depth to go to."
+GO_TO_WHOLE_FILE = "This item is about the whole file, so it has no single depth."
+REFUSAL_RESULT_STRUCTURAL = (
+    "No tracks are drawn for this file. POLISH changed no values, and the file on disk is unchanged."
+)
+REFUSAL_RESULT_KEPT = "Original samples are unchanged and stay visible."
+REFUSAL_RESULT_GAP = "The gap stays open. Original samples are unchanged and stay visible."
+REFUSAL_GAP_TITLE = "Interior gap on {mnemonic} will not be filled"
+REFUSALS_NONE = "POLISH declined nothing in this file."
+REFUSAL_INTERVAL = "Interval"
+REFUSAL_REASON = "Reason"
+REFUSAL_RESULT_LABEL = "Result"
+REFUSAL_EXPORT = "Export effect"
 CHOSEN_UNIT_NOT_RECORDED = "Chosen unit not recorded"
 UNIT_NOT_RECORDED = "not recorded"
 

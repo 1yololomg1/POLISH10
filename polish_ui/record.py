@@ -13,6 +13,8 @@ sample_line
     The same sentence the hover readout uses for one sample.
 record_lines
     The pane's lines for one sample of one curve.
+finding_record_lines
+    The pane's lines for one queue item. Nothing is recorded.
 RecordPane
     A fixed-height pane. Its contents scroll inside that height.
 """
@@ -24,10 +26,12 @@ from dataclasses import dataclass
 from PySide6 import QtCore, QtWidgets
 
 from polish.model.ids import CurveRef
-from polish.model.words import words
+from polish.model.words import STAGE_NAMES, words
 from polish.render import annotate
 from polish.tables.loader import load_shipped_tables
 from polish_ui import wording
+from polish_ui.evidence_text import render_evidence
+from polish_ui.subject import subject_words
 from polish_ui.theme import DETAIL_HEIGHT
 
 
@@ -75,6 +79,62 @@ def sample_line(run: object, column: int, sample_index: int) -> RecordLine:
     if note.invalid_rules:
         parts.append("marked by " + ", ".join(note.invalid_rules))
     return RecordLine(" · ".join(parts), " ".join(codes))
+
+
+def finding_record_lines(
+    finding: object,
+    session: object,
+    run: object,
+    mnemonics: dict[int, str],
+) -> tuple[RecordLine, ...]:
+    """The selected item's record. Presentation only. D29, D86, D100, UXC2, UXC5.
+
+    Decisions are the ones on ``session`` for this finding, oldest first.
+    ``session`` None is a file that stopped before a session existed. Codes
+    stay on the tooltips, as they do for a curve's decisions.
+    """
+
+    lines = [
+        RecordLine(finding.message, f"{finding.check} {finding.id}"),
+        RecordLine(f"Stage: {STAGE_NAMES[finding.stage]}", ""),
+        RecordLine(
+            f"Meaning: {wording.block_sentence(finding.block_type, STAGE_NAMES[finding.stage])}",
+            finding.block_type.value,
+        ),
+        RecordLine(f"About: {subject_words(finding, run, mnemonics)}", ""),
+        RecordLine("Evidence:", ""),
+    ]
+    rendered = render_evidence(finding.evidence.fields, mnemonics)
+    if rendered:
+        lines.extend(RecordLine(line, "") for line in rendered.splitlines())
+    if session is None:
+        lines.append(RecordLine(wording.NO_SESSION_OPEN, ""))
+        return tuple(lines)
+    matched = [item for item in session.decisions if item.finding_id == finding.id]
+    matched.sort(key=lambda item: item.timestamp)
+    if not matched:
+        lines.append(RecordLine(wording.NO_DECISION_FOR_ITEM, ""))
+        return tuple(lines)
+    superseded = {item.supersedes for item in session.decisions if item.supersedes}
+    for decision in matched:
+        if decision.action is None:
+            lines.append(RecordLine(f"Action: {wording.NO_USER_ACTION}", ""))
+        else:
+            lines.append(RecordLine(f"Action: {words(decision.action)}", decision.action.value))
+        if decision.chosen_option:
+            lines.append(RecordLine(f"Chosen option: {decision.chosen_option}", ""))
+        else:
+            lines.append(RecordLine(f"Chosen option: {wording.NO_OPTION_CHOSEN}", ""))
+        reason = decision.disposition.reason
+        if reason:
+            lines.append(RecordLine(f"Reason: {reason}", ""))
+        lines.append(RecordLine(f"Scope: {wording.scope_sentence(decision.scope)}", decision.scope.value))
+        lines.append(RecordLine(f"Recorded: {decision.timestamp.isoformat()}", ""))
+        if decision.decision_id in superseded:
+            lines.append(RecordLine(wording.REPLACED_BY_LATER, ""))
+        if decision.decision_id in session.held_ids:
+            lines.append(RecordLine(wording.HELD_EVIDENCE_CHANGED, ""))
+    return tuple(lines)
 
 
 def record_lines(run: object, column: int, sample_index: int) -> tuple[RecordLine, ...]:

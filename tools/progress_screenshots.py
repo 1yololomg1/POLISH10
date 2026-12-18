@@ -53,6 +53,7 @@ class Shot:
     path: Path
     finding: str
     keys: tuple[str, ...] = ()
+    tab: str = "findings"
 
 
 def _refuse_offscreen() -> str | None:
@@ -67,7 +68,7 @@ def _refuse_offscreen() -> str | None:
     return None
 
 
-def _parse(argv: list[str]) -> tuple[str, tuple[Shot, ...]]:
+def _parse(argv: list[str]) -> tuple[str, Path, tuple[Shot, ...]]:
     parser = argparse.ArgumentParser(description="Grab readable POLISH progress screenshots.")
     parser.add_argument("prompt", help="Prompt name, used as the file prefix.")
     parser.add_argument(
@@ -85,16 +86,30 @@ def _parse(argv: list[str]) -> tuple[str, tuple[Shot, ...]]:
         metavar=("NAME", "KEYS"),
         help="Keys to press for NAME after its finding is selected. Space-separated.",
     )
+    parser.add_argument(
+        "--tab",
+        nargs=2,
+        action="append",
+        metavar=("NAME", "TAB"),
+        help="Queue tab for NAME: findings or refusals. The default is findings.",
+    )
+    parser.add_argument("--dir", default=None, help="Folder for the PNG files. The default is docs/review/progress.")
     args = parser.parse_args(argv)
     keys_for = {name: tuple(keys.split()) for name, keys in (args.keys or [])}
+    tabs_for = {name: tab for name, tab in (args.tab or [])}
     known = {name for name, _path, _finding in args.shot}
-    unknown = sorted(set(keys_for) - known)
+    unknown = sorted((set(keys_for) | set(tabs_for)) - known)
     if unknown:
-        raise RuntimeError(f"--keys names {', '.join(unknown)}, which has no --shot.")
+        raise RuntimeError(f"A shot option names {', '.join(unknown)}, which has no --shot.")
+    bad_tabs = sorted(name for name, tab in tabs_for.items() if tab not in {"findings", "refusals"})
+    if bad_tabs:
+        raise RuntimeError(f"The tab for {', '.join(bad_tabs)} must be findings or refusals.")
     shots = tuple(
-        Shot(name, Path(path), finding, keys_for.get(name, ())) for name, path, finding in args.shot
+        Shot(name, Path(path), finding, keys_for.get(name, ()), tabs_for.get(name, "findings"))
+        for name, path, finding in args.shot
     )
-    return args.prompt, shots
+    folder = _OUTPUT if args.dir is None else Path(args.dir)
+    return args.prompt, folder, shots
 
 
 def _select_match(findings: list, spec: str):
@@ -166,6 +181,12 @@ def grab(prompt: str, shots: tuple[Shot, ...], output_dir: Path = _OUTPUT) -> No
                 application.processEvents()
             if shot.keys:
                 _press_keys(window, application, shot.keys)
+            if shot.tab == "refusals":
+                window.tabs.setCurrentIndex(1)
+                application.processEvents()
+                if window.refusals.list.count() and window.refusals.list.currentRow() < 0:
+                    window.refusals.list.setCurrentRow(0)
+                    application.processEvents()
             pixmap = window.grab()
             if pixmap.isNull() or pixmap.width() < 1:
                 raise RuntimeError(f"{shot.name}: the window grab is empty.")
@@ -239,8 +260,8 @@ def main(argv: list[str] | None = None) -> int:
         print(refusal, file=sys.stderr)
         return 2
     try:
-        prompt, shots = _parse(sys.argv[1:] if argv is None else argv)
-        grab(prompt, shots)
+        prompt, folder, shots = _parse(sys.argv[1:] if argv is None else argv)
+        grab(prompt, shots, folder)
     except (FileNotFoundError, RuntimeError, OSError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
