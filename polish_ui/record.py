@@ -17,6 +17,7 @@ finding_record_lines
     The pane's lines for one queue item. Nothing is recorded.
 RecordPane
     A fixed-height pane. Its contents scroll inside that height.
+    Word-wrapped lines keep the height the wrap needs.
 """
 
 from __future__ import annotations
@@ -239,7 +240,10 @@ def _decisions(run: object, column: int) -> list[RecordLine]:
 
 
 class RecordPane(QtWidgets.QScrollArea):
-    """Fixed-height record. The lines scroll inside it. D84, D105."""
+    """Fixed-height record. The lines scroll inside it. D84, D105, UXC5.
+
+    Finding records and sample records both come through ``show_lines``.
+    """
 
     def __init__(self) -> None:
         super().__init__()
@@ -247,16 +251,23 @@ class RecordPane(QtWidgets.QScrollArea):
         self.setWidgetResizable(True)
         self.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setFrameShape(QtWidgets.QFrame.Shape.StyledPanel)
+        # A short record stays at the top. The default alignment centres it.
+        self.setAlignment(QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignTop)
         self._host = QtWidgets.QWidget()
+        policy = self._host.sizePolicy()
+        policy.setVerticalPolicy(QtWidgets.QSizePolicy.Policy.Minimum)
+        policy.setHeightForWidth(True)
+        self._host.setSizePolicy(policy)
         self._layout = QtWidgets.QVBoxLayout(self._host)
         self._layout.setContentsMargins(6, 6, 6, 6)
         self._layout.setSpacing(2)
         self.setWidget(self._host)
         self._labels: list[QtWidgets.QLabel] = []
+        self._fitting = False
         self.show_lines((RecordLine(wording.SELECT_A_SAMPLE, ""),))
 
     def show_lines(self, lines: tuple[RecordLine, ...]) -> None:
-        """Replace the pane with these sentences. D105."""
+        """Replace the pane with these sentences. D105, UXC5."""
 
         while self._layout.count():
             taken = self._layout.takeAt(0)
@@ -269,9 +280,58 @@ class RecordPane(QtWidgets.QScrollArea):
             label.setWordWrap(True)
             label.setToolTip(line.tip)
             label.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
+            label_policy = label.sizePolicy()
+            # Preferred may shrink. A wrapped line must keep its full height.
+            label_policy.setVerticalPolicy(QtWidgets.QSizePolicy.Policy.Minimum)
+            label_policy.setHeightForWidth(True)
+            label.setSizePolicy(label_policy)
             self._layout.addWidget(label)
             self._labels.append(label)
         self._layout.addStretch(1)
+        self._fit_to_text()
+
+    def resizeEvent(self, event) -> None:
+        """Refit after the viewport width changes, because the wrap changes with it. UXC5."""
+
+        super().resizeEvent(event)
+        self._fit_to_text()
+
+    def _fit_to_text(self) -> None:
+        """Lock each line to the height of its wrap, and let the pane scroll. UXC5.
+
+        ``setWidgetResizable`` sizes the body to the viewport. The layout then
+        has only ``DETAIL_HEIGHT`` to share, and a word-wrapped label's
+        minimum is about one line, so every line is crushed below the height
+        of its text and the lines paint over each other. Locking each line to
+        ``heightForWidth``, and the body to their sum, makes a long record
+        taller than the viewport. The scroll bar is that difference.
+        """
+
+        if self._fitting:
+            return
+        width = self.viewport().width()
+        if width <= 0 or not self._labels:
+            return
+        self._fitting = True
+        try:
+            margins = self._layout.contentsMargins()
+            inner = max(1, width - margins.left() - margins.right())
+            total = margins.top() + margins.bottom()
+            spacing = self._layout.spacing()
+            for index, label in enumerate(self._labels):
+                height = label.heightForWidth(inner)
+                if height < 1:
+                    height = label.sizeHint().height()
+                if label.minimumHeight() != height or label.maximumHeight() != height:
+                    label.setMinimumHeight(height)
+                    label.setMaximumHeight(height)
+                total += height
+                if index:
+                    total += spacing
+            if self._host.minimumHeight() != total:
+                self._host.setMinimumHeight(total)
+        finally:
+            self._fitting = False
 
     def visible_text(self) -> str:
         """The sentences, without the tooltip codes. D100."""

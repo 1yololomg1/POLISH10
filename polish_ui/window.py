@@ -62,7 +62,7 @@ from polish_ui.queue_panel import QueuePanel, usable_actions
 from polish_ui.record import RecordLine, RecordPane, finding_record_lines, record_lines, sample_line
 from polish_ui.refusals import refusal_cards
 from polish_ui.refusals_panel import RefusalsPanel
-from polish_ui.subject import subject_interval, subject_words
+from polish_ui.subject import classify_subject
 from polish_ui.theme import (
     AXIS_COLOUR,
     COVERAGE_WIDTH,
@@ -2183,27 +2183,32 @@ class MainWindow(QtWidgets.QMainWindow):
     def _go_to_subject(self, finding: object, explain: bool) -> None:
         """Move the depth view to this item, or say why it cannot. UXC5, D100.
 
-        Presentation only. With no interval and ``explain`` false, the view
-        stays and the status bar is left as it is.
+        Presentation only. The sentence comes from ``classify_subject``, not
+        from the end of the subject words. With no interval and ``explain``
+        false, the view stays and the status bar is left as it is.
         """
 
         run = None if self._result is None else self._result.run
         tracks = self._tracks_drawn()
-        interval = subject_interval(finding, run)
+        subject = classify_subject(finding, run)
         if explain and not tracks:
             self.statusBar().showMessage(wording.GO_TO_NO_TRACKS)
             return
-        if interval is None:
+        if subject.kind == "no_measured":
             if explain:
-                text = subject_words(finding, run, self.queue.curve_names())
-                if text.endswith(wording.NO_MEASURED_SAMPLES):
-                    self.statusBar().showMessage(wording.GO_TO_NO_SAMPLES)
-                else:
-                    self.statusBar().showMessage(wording.GO_TO_WHOLE_FILE)
+                self.statusBar().showMessage(wording.GO_TO_NO_SAMPLES)
+            return
+        if subject.kind == "not_run":
+            if explain and tracks:
+                self.statusBar().showMessage(wording.GO_TO_NO_INTERVAL)
+            return
+        if subject.interval is None:
+            if explain:
+                self.statusBar().showMessage(wording.GO_TO_WHOLE_FILE)
             return
         if not tracks or run is None or run.ingest.dataset is None:
             return
-        low, high = _subject_range(interval, run.ingest.dataset.grid.values)
+        low, high = _subject_range(subject.interval, run.ingest.dataset.grid.values)
         self._plots[0][0].setYRange(low, high, padding=0)
 
     def _tracks_drawn(self) -> bool:

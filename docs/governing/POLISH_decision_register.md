@@ -289,7 +289,7 @@ narrow to hold it. A reviewer should weight scepticism accordingly.
 
 | ID | Decision | Source | Status |
 |---|---|---|---|
-| D106 | Refusals panel and queue hierarchy (OD-25 brief 10 Q5 and Q6; brief 4.7; UXC7). Q5: the queue keeps supplement 4.1's item anatomy as built. Q6: refusals sit in a second tab of the queue region, 'Not done by POLISH (N)', with the count always shown. There is one card for each structural refusal, scientific-precondition refusal, curve not validated, and gap that will not be filled. Every card has the UXC7 shape: what was not done, interval or curve, reason, result (including whether the raw measurement stays visible), and export effect. Cards are not styled as errors. Selecting a card goes to its depth. | AC | NEW - owner AC, 18 Dec 2026. |
+| D106 | Refusals panel and queue hierarchy (OD-25 brief 10 Q5 and Q6; brief 4.7; UXC7). Q5: the queue keeps supplement 4.1's item anatomy as built. Q6: refusals sit in a second tab of the queue region, 'Not done by POLISH (N)', with the count always shown. There is one card for each structural refusal, scientific-precondition refusal, curve not validated, and gap that will not be filled. Every card has the UXC7 shape: what was not done, interval or curve, reason, result (including whether the raw measurement stays visible), and export effect. Cards are not styled as errors. Selecting a card goes to its depth. | AC | NEW - owner AC, 18 Dec 2026. AMENDED by P21b: curves that were not validated are grouped, one card per reason. |
 
 *(Register ends at D106. See the Count section below for verified tallies. The
 "44 decisions" figure in the four-pass review was an estimate stated as a count

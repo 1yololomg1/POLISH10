@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import shutil
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,7 +24,7 @@ from polish.decisions import session_path
 from polish.decisions.session import open_session
 from polish.deps import freshness, stamp_run
 from polish.model.findings import Evidence, FindingRecord, finding_key
-from polish.model.ids import DatasetId, FileHash, SampleRef
+from polish.model.ids import CurveRef, DatasetId, FileHash, SampleRef
 from polish.model.states import BlockType, DependencyState, IssueDisposition, UserAction, ValidationOutcome
 from polish.model.words import words
 from polish.pipeline.run import run_well
@@ -31,7 +32,7 @@ from polish.stages.s04_validity import assess
 from polish_ui import wording
 from polish_ui.record import finding_record_lines
 from polish_ui.refusals import refusal_cards
-from polish_ui.subject import subject_interval, subject_words
+from polish_ui.subject import classify_subject, subject_interval, subject_words
 from polish_ui.window import MainWindow, _STAGE_COLUMNS
 from tests.stages.test_s04_validity import _DENSITY_GROUPS, _density_body, _exact_shared, _las as _stage_las, _pipeline
 from tests.ui.conftest import dispose
@@ -115,7 +116,12 @@ def test_subject_interval_follows_the_first_rule_that_applies(tmp_path: Path):
     names = _names(suspicious_run)
     words_c = subject_words(suspicious, suspicious_run, names)
     top, bottom = expected
-    assert words_c == f"{names[suspicious.subject_refs[0].column_index]}, {top:g} to {bottom:g} {suspicious_run.ingest.dataset.grid.unit}"
+    unit = suspicious_run.ingest.dataset.grid.unit
+    mnemonic = names[suspicious.subject_refs[0].column_index]
+    if top == bottom:
+        assert words_c == f"{mnemonic}, {top:g} {unit}".rstrip()
+    else:
+        assert words_c == f"{mnemonic}, {top:g} to {bottom:g} {unit}".rstrip()
 
     absent = _ran(tmp_path / "absent", _stage_las([("GR", "GAPI")], [["-999.25", "-999.25"]]))
     bare = _finding_of(absent, "no_measured_samples")
@@ -497,6 +503,346 @@ def test_finding_record_lines_name_a_missing_decision_and_a_missing_session():
     assert none[-1].text == wording.NO_SESSION_OPEN
     empty = finding_record_lines(finding, SimpleNamespace(decisions=(), held_ids=frozenset()), None, {})
     assert empty[-1].text == wording.NO_DECISION_FOR_ITEM
+
+
+def test_a_long_record_keeps_every_line_and_scrolls(window: MainWindow, qapp, tmp_path: Path):
+    """Word-wrapped lines keep heightForWidth, and a long record scrolls. UXC5.
+
+    This is the RHOB suspicious-samples record from long.las. Sample records
+    use the same pane.
+    """
+
+    values = ["2650"] * 400
+    values[50] = "1000"
+    path = _write(tmp_path, _stage_las([("RHOB", "KG/M3")], [values]), "long.las")
+    window.resize(1500, 900)
+    window.show()
+    qapp.processEvents()
+    window.open_path(path)
+    window.queue.select_finding(_finding(window, "suspicious_samples").id)
+    window.queue.tree.setFocus()
+    qapp.processEvents()
+    _press(window.queue.tree, "Enter")
+    qapp.processEvents()
+    labels = window.detail_record._labels
+    assert labels
+    previous_bottom = -1
+    for label in labels:
+        rect = label.geometry()
+        assert rect.height() >= label.heightForWidth(rect.width())
+        assert rect.y() >= previous_bottom
+        previous_bottom = rect.y() + rect.height()
+    assert window.detail_record.verticalScrollBar().maximum() > 0
+
+
+def test_a_structural_card_names_the_whole_file(window: MainWindow, qapp, tmp_path: Path):
+    """The refusal stops the file, so the card does not say there are no samples. D106, UXC5."""
+
+    window.resize(1500, 900)
+    window.show()
+    qapp.processEvents()
+    window.open_path(_write(tmp_path, _bottom_up(), "down.las"))
+    finding = _finding(window, "depth_bottom_up")
+    card = next(item for item in window.refusals.cards() if item.finding_id == finding.id)
+    assert card.interval == wording.WHOLE_FILE
+    window.queue.select_finding(finding.id)
+    window.queue.tree.setFocus()
+    qapp.processEvents()
+    _press(window.queue.tree, "Enter")
+    qapp.processEvents()
+    about = [line for line in window.detail_record.visible_text().splitlines() if line.startswith("About:")]
+    assert about
+    assert wording.NO_MEASURED_SAMPLES not in about[0]
+
+
+def test_g_says_the_interval_is_unknown_when_validity_did_not_run(window: MainWindow, qapp, tmp_path: Path):
+    """Stage 2 and Stage 3 do not stop once depth has completed, so this case is synthetic.
+
+    ``identify`` raises unless Stage 1 completed, and then returns complete.
+    ``interpret`` raises unless Stage 2 completed, and then returns complete.
+    ``run_well`` runs Stage 4 when units are complete. No real file stops at
+    Stage 2 or 3 with tracks drawn. This test opens a real file, clears
+    validity on that run, and asks G about a synthetic curve finding.
+    """
+
+    window.resize(1500, 900)
+    window.show()
+    qapp.processEvents()
+    window.open_path(_write(tmp_path, _las()))
+    qapp.processEvents()
+    assert window._plots
+    result = window._result
+    assert result.run.validity is not None
+    window._result = replace(result, run=replace(result.run, validity=None))
+    curve = result.run.ingest.dataset.curves[1]
+    finding = FindingRecord(
+        id=finding_key(2, "mnemonic_unrecognised", (("mnemonic", curve.original_mnemonic),)),
+        stage=2,
+        check="mnemonic_unrecognised",
+        identity=(("mnemonic", curve.original_mnemonic),),
+        block_type=BlockType.RULE_DEPENDENT_WARNING,
+        subject_refs=(curve.ref,),
+        evidence=Evidence(BlockType.RULE_DEPENDENT_WARNING.value, (("mnemonic", curve.original_mnemonic),)),
+        message=f"{curve.original_mnemonic} was not recognised.",
+        created_at=_WHEN,
+    )
+    assert isinstance(curve.ref, CurveRef)
+    assert classify_subject(finding, window._result.run).kind == "not_run"
+    window.queue.set_items((finding,), result.run.session_load.session, result.run.ingest.dataset.curves)
+    assert window.queue.select_finding(finding.id)
+    before = _depth_span(window)
+    window.queue.tree.setFocus()
+    qapp.processEvents()
+    _press(window.queue.tree, "G")
+    assert window.statusBar().currentMessage() == wording.GO_TO_NO_INTERVAL
+    assert _depth_span(window) == pytest.approx(before)
+
+
+def test_one_sample_is_written_as_one_depth(tmp_path: Path):
+    """Top and bottom are the same depth, so the sentence does not repeat it. UXC5, D100."""
+
+    run = _ran(tmp_path, _stage_las([("RHOB", "KG/M3")], [["2650", "1000", "2600"]]))
+    curve = run.ingest.dataset.curves[1]
+    one = _synthetic(
+        4,
+        "sample_subject",
+        BlockType.INFORMATIONAL,
+        (SampleRef(curve.ref, 0),),
+        "One sample.",
+    )
+    depth = float(run.ingest.dataset.grid.values[0])
+    unit = run.ingest.dataset.grid.unit
+    assert subject_words(one, run, _names(run)) == f"{curve.original_mnemonic}, {depth:g} {unit}".rstrip()
+
+
+def test_six_options_and_the_mapping_rows_fit_in_the_form(window: MainWindow, qapp, tmp_path: Path):
+    """The form is tall enough for six radios and for Family, Role and Label. UXC2.
+
+    The detail pane staying put is test_every_block_type_uses_the_same_queue_anatomy.
+    """
+
+    window.resize(1500, 900)
+    window.show()
+    qapp.processEvents()
+    labels = [f"U{number}" for number in range(6)]
+    choose = FindingRecord(
+        id=finding_key(0, "null_undeclared", ()),
+        stage=0,
+        check="null_undeclared",
+        identity=(),
+        block_type=BlockType.AMBIGUOUS_INTERPRETATION,
+        subject_refs=(),
+        evidence=Evidence(BlockType.AMBIGUOUS_INTERPRETATION.value, (("options", json.dumps(labels)),)),
+        message="NULL is not declared.",
+        created_at=_WHEN,
+    )
+    path = tmp_path / "six.las"
+    path.write_text("x\n", encoding="utf-8")
+    window.queue.set_items((choose,), open_session(path, (choose,)))
+    assert window.queue.select_finding(choose.id)
+    qapp.processEvents()
+    assert window.queue.option_labels() == labels
+    assert window.queue.option_box.isHidden()
+    _assert_form_fits(window)
+    mapped = FindingRecord(
+        id=finding_key(2, "mnemonic_unrecognised", (("mnemonic", "APPLE"),)),
+        stage=2,
+        check="mnemonic_unrecognised",
+        identity=(("mnemonic", "APPLE"),),
+        block_type=BlockType.RULE_DEPENDENT_WARNING,
+        subject_refs=(),
+        evidence=Evidence(BlockType.RULE_DEPENDENT_WARNING.value, (("mnemonic", "APPLE"),)),
+        message="APPLE was not recognised.",
+        created_at=_WHEN,
+    )
+    window.queue.set_items((mapped,), open_session(path, (mapped,)))
+    assert window.queue.select_finding(mapped.id)
+    assert window.queue.select_action(UserAction.MAP_EXPLICITLY)
+    shown_role = False
+    for index in range(window.queue.family_box.count()):
+        window.queue.family_box.setCurrentIndex(index)
+        qapp.processEvents()
+        if window.queue.role_box.isVisible() and window.queue.role_box.count() > 1 and window.queue.label_edit.isVisible():
+            shown_role = True
+            break
+    assert shown_role
+    assert window.queue.family_box.isVisible()
+    qapp.processEvents()
+    _assert_form_fits(window)
+
+
+def test_not_validated_curves_share_a_card_per_reason(window: MainWindow, tmp_path: Path):
+    """159-19A_LFP groups curves that were not validated. D106, UXC7."""
+
+    source = _FIXTURES / "159-19A_LFP.las"
+    copied = tmp_path / source.name
+    shutil.copy(source, copied)
+    window.open_path(copied)
+    run = window._result.run
+    findings = [item for item in run.findings if item.check == "not_validated"]
+    assert findings
+    pairs = {
+        (item.evidence.as_dict()["reason"], item.evidence.as_dict()["eligibility_evidence"]) for item in findings
+    }
+    cards = [card for card in window.refusals.cards() if card.tip.startswith("not_validated ")]
+    assert len(cards) == len(pairs)
+    seen: list[str] = []
+    by_id = {item.id: item for item in findings}
+    for card in cards:
+        ids = card.tip.split()[2:]
+        assert ids
+        seen.extend(ids)
+        kind = card.tip.split()[1]
+        assert kind == findings[0].block_type.value
+        if len(ids) == 1:
+            finding = by_id[ids[0]]
+            mnemonic = finding.evidence.as_dict()["mnemonic"]
+            assert card.title == f"{words(ValidationOutcome.NOT_ELIGIBLE)}: {mnemonic}"
+            assert card.reason == finding.message
+            assert card.finding_id == finding.id
+        else:
+            assert card.finding_id == ""
+            assert card.title == wording.NOT_VALIDATED_COUNT.format(n=len(ids))
+            reason, evidence = by_id[ids[0]].evidence.as_dict()["reason"], by_id[ids[0]].evidence.as_dict()[
+                "eligibility_evidence"
+            ]
+            assert card.reason == wording.NOT_VALIDATED_GROUP_REASON.format(
+                reason=reason[0].upper() + reason[1:],
+                evidence=evidence,
+            )
+        assert card.result == wording.REFUSAL_RESULT_KEPT
+    assert sorted(seen) == sorted(item.id for item in findings)
+    assert len(seen) == len(set(seen))
+    structural_findings = [
+        item for item in run.findings if item.block_type is BlockType.STRUCTURAL_DATA_FAILURE
+    ]
+    structural_cards = [card for card in window.refusals.cards() if card.result == wording.REFUSAL_RESULT_STRUCTURAL]
+    assert len(structural_cards) == len(structural_findings)
+    assert window.refusals.count() == window.refusals.list.count()
+    assert window.tabs.tabText(1).endswith(f"({window.refusals.count()})")
+
+
+def test_a_grouped_refusal_stays_and_one_curve_goes_to_its_depth(window: MainWindow, qapp, tmp_path: Path):
+    """One curve goes to its depth. Several curves leave the view where it is. D106, UXC5."""
+
+    window.resize(1500, 900)
+    window.show()
+    qapp.processEvents()
+    window.open_path(_write(tmp_path, _las()))
+    qapp.processEvents()
+    run = window._result.run
+    measured = [
+        curve
+        for curve in run.ingest.dataset.curves
+        if run.validity.curves[curve.ref.column_index].measured_interval is not None
+    ]
+    assert len(measured) >= 2
+    reason = "no family"
+    evidence = "A CITED, OBSERVED, or USER_DEFINED identification that assigns a shipped family."
+
+    def make(curve: object, text: str) -> FindingRecord:
+        identity = (("column", str(curve.ref.column_index)), ("mnemonic", curve.original_mnemonic))
+        return FindingRecord(
+            id=finding_key(4, "not_validated", identity),
+            stage=4,
+            check="not_validated",
+            identity=identity,
+            block_type=BlockType.INFORMATIONAL,
+            subject_refs=(curve.ref,),
+            evidence=Evidence(
+                BlockType.INFORMATIONAL.value,
+                (("mnemonic", curve.original_mnemonic), ("reason", reason), ("eligibility_evidence", evidence)),
+            ),
+            message=text,
+            created_at=_WHEN,
+        )
+
+    pair = (make(measured[0], "First curve was not validated."), make(measured[1], "Second curve was not validated."))
+    grouped = refusal_cards(pair, run)
+    assert len(grouped) == 1
+    assert grouped[0].finding_id == ""
+    assert grouped[0].title == wording.NOT_VALIDATED_COUNT.format(n=2)
+    window.refusals.set_cards(grouped, {item.id: item for item in pair}, announce=False)
+    window._plots[0][0].setYRange(0, 1, padding=0)
+    qapp.processEvents()
+    before = _depth_span(window)
+    window.refusals.list.setCurrentRow(0)
+    qapp.processEvents()
+    assert _depth_span(window) == pytest.approx(before)
+    alone = refusal_cards((pair[0],), run)
+    assert alone[0].finding_id == pair[0].id
+    window.refusals.set_cards(alone, {pair[0].id: pair[0]}, announce=False)
+    window._plots[0][0].setYRange(0, 1, padding=0)
+    qapp.processEvents()
+    parked = _depth_span(window)
+    window.refusals.list.setCurrentRow(0)
+    qapp.processEvents()
+    assert _depth_span(window) != pytest.approx(parked)
+
+
+def test_the_refusal_card_text_is_top_aligned(window: MainWindow, qapp, tmp_path: Path):
+    """The card lines sit at the top left, and a long card scrolls. UXC7."""
+
+    window.resize(1500, 900)
+    window.show()
+    qapp.processEvents()
+    window.open_path(_write(tmp_path, _bottom_up(), "down.las"))
+    qapp.processEvents()
+    window.tabs.setCurrentIndex(1)
+    qapp.processEvents()
+    alignment = window.refusals.detail.alignment()
+    assert alignment & QtCore.Qt.AlignmentFlag.AlignTop
+    assert alignment & QtCore.Qt.AlignmentFlag.AlignLeft
+    scroll_alignment = window.refusals.detail_scroll.alignment()
+    assert scroll_alignment & QtCore.Qt.AlignmentFlag.AlignTop
+    assert scroll_alignment & QtCore.Qt.AlignmentFlag.AlignLeft
+    origin = window.refusals.detail.mapTo(window.refusals.detail_scroll.viewport(), QtCore.QPoint(0, 0))
+    assert origin.y() <= 1
+    assert origin.x() <= 1
+    run = window._result.run
+    long_finding = _synthetic(
+        5,
+        "endpoint_non_positive",
+        BlockType.SCIENTIFIC_PRECONDITION_FAILURE,
+        (),
+        "Logarithmic interpolation was not run. " * 40,
+    )
+    cards = refusal_cards((long_finding,), run)
+    window.refusals.set_cards(cards, {long_finding.id: long_finding})
+    qapp.processEvents()
+    assert window.refusals.detail_scroll.verticalScrollBar().maximum() > 0
+    origin = window.refusals.detail.mapTo(window.refusals.detail_scroll.viewport(), QtCore.QPoint(0, 0))
+    assert origin.y() <= 1
+
+
+def _assert_form_fits(window: MainWindow) -> None:
+    """Every visible control is inside the form, at its minimum height, and clear of the others."""
+
+    form = window.queue.form
+    controls = [
+        window.queue.action_box,
+        *window.queue._option_group.buttons(),
+        window.queue.option_box,
+        window.queue.family_box,
+        window.queue.role_box,
+        window.queue.label_edit,
+        window.queue.reason_edit,
+        window.queue.record_button,
+    ]
+    visible = [widget for widget in controls if widget.isVisible()]
+    assert window.queue.record_button in visible
+    rects = []
+    for widget in visible:
+        top = widget.mapTo(form, QtCore.QPoint(0, 0))
+        assert top.x() >= 0
+        assert top.y() >= 0
+        assert top.x() + widget.width() <= form.width()
+        assert top.y() + widget.height() <= form.height()
+        assert widget.height() >= widget.minimumSizeHint().height()
+        rects.append(QtCore.QRect(top.x(), top.y(), widget.width(), widget.height()))
+    for index, left in enumerate(rects):
+        for right in rects[index + 1 :]:
+            assert not left.intersects(right)
 
 
 def _rows(window: MainWindow):

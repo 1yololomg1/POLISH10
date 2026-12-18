@@ -164,9 +164,66 @@ class QueuePanel(QtWidgets.QWidget):
         pending_layout.addWidget(self.go_to_items_button)
         layout.addWidget(pending_row)
         # One height for every finding, so the detail pane does not move when
-        # a finding shows fewer fields or none (supplement 4.1).
-        self.form.setFixedHeight(self.form.sizeHint().height())
+        # a finding shows fewer fields or none (supplement 4.1). The starting
+        # size hint is the empty form. The tall layouts are measured below.
+        self._form_measured_on_screen = False
+        self._lock_form_height()
         self._show_current(None, None)
+
+    def showEvent(self, event) -> None:
+        """Measure again once the style is applied. Supplement 4.1, UXC2.
+
+        The first measurement runs before the form is on screen. A shown
+        form can be a few pixels taller. Nothing is selected yet on that
+        first show, so rebuilding the sample rows does not disturb a finding.
+        """
+
+        super().showEvent(event)
+        if self._form_measured_on_screen:
+            return
+        self._form_measured_on_screen = True
+        if self.selected_finding() is not None:
+            return
+        self._lock_form_height()
+
+    def _lock_form_height(self) -> None:
+        """Hold the form at the taller of six radios and the mapping rows. UXC2.
+
+        Six option radios, and Family, Role and Label, are the tall layouts
+        the form can take. A shorter fixed height clips the radios. The
+        height stays fixed afterwards, so the detail pane does not move.
+        """
+
+        radio_height = self._measure_form(radios=True)
+        mapping_height = self._measure_form(radios=False)
+        self._clear_options()
+        self._set_row_visible(self.options, True)
+        self._set_row_visible(self.family_box, True)
+        self._set_row_visible(self.role_box, True)
+        self._set_row_visible(self.label_edit, True)
+        self._set_row_visible(self.reason_edit, True)
+        self.form.setFixedHeight(max(radio_height, mapping_height))
+
+    def _measure_form(self, *, radios: bool) -> int:
+        """The form's size hint for one of the two tall layouts. UXC2."""
+
+        if radios:
+            self._show_options(tuple(str(index + 1) for index in range(_RADIO_OPTIONS)))
+            self._set_row_visible(self.options, True)
+            self._set_row_visible(self.family_box, False)
+            self._set_row_visible(self.role_box, False)
+            self._set_row_visible(self.label_edit, False)
+            self._set_row_visible(self.reason_edit, True)
+        else:
+            self._clear_options()
+            self._set_row_visible(self.options, False)
+            self._set_row_visible(self.family_box, True)
+            self._set_row_visible(self.role_box, True)
+            self._set_row_visible(self.label_edit, True)
+            self._set_row_visible(self.reason_edit, True)
+        self.form.ensurePolished()
+        self._form_layout.activate()
+        return self.form.sizeHint().height()
 
     def set_items(
         self,

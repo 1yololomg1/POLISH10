@@ -53,11 +53,14 @@ __all__ = [
     "NO_MEASURED_SAMPLES",
     "GO_TO_NO_TRACKS",
     "GO_TO_NO_SAMPLES",
+    "GO_TO_NO_INTERVAL",
     "GO_TO_WHOLE_FILE",
     "REFUSAL_RESULT_STRUCTURAL",
     "REFUSAL_RESULT_KEPT",
     "REFUSAL_RESULT_GAP",
     "REFUSAL_GAP_TITLE",
+    "NOT_VALIDATED_COUNT",
+    "NOT_VALIDATED_GROUP_REASON",
     "REFUSALS_NONE",
     "REFUSAL_INTERVAL",
     "REFUSAL_REASON",
@@ -313,6 +316,7 @@ WHOLE_FILE = "the whole file"
 NO_MEASURED_SAMPLES = "no measured samples"
 GO_TO_NO_TRACKS = "No tracks are drawn for this file."
 GO_TO_NO_SAMPLES = "This curve has no measured samples, so there is no depth to go to."
+GO_TO_NO_INTERVAL = "Validity has not run, so this curve's measured interval is not known."
 GO_TO_WHOLE_FILE = "This item is about the whole file, so it has no single depth."
 REFUSAL_RESULT_STRUCTURAL = (
     "No tracks are drawn for this file. POLISH changed no values, and the file on disk is unchanged."
@@ -320,6 +324,8 @@ REFUSAL_RESULT_STRUCTURAL = (
 REFUSAL_RESULT_KEPT = "Original samples are unchanged and stay visible."
 REFUSAL_RESULT_GAP = "The gap stays open. Original samples are unchanged and stay visible."
 REFUSAL_GAP_TITLE = "Interior gap on {mnemonic} will not be filled"
+NOT_VALIDATED_COUNT = "Not automatically validated: {n} curves"
+NOT_VALIDATED_GROUP_REASON = "{reason}. Evidence that would make them eligible: {evidence}"
 REFUSALS_NONE = "POLISH declined nothing in this file."
 REFUSAL_INTERVAL = "Interval"
 REFUSAL_REASON = "Reason"

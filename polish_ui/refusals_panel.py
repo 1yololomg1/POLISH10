@@ -1,11 +1,15 @@
 """The refusals tab. D106, UXC7, UXC3, UXC5.
 
 A list and, under it, the selected card in one fixed shape. Not styled as
-an error: no colour of its own, no icon, the queue's font. Selecting a card
-is presentation only.
+an error: no colour of its own, no icon, the queue's font. The card text
+sits at the top left and scrolls when it is taller than its area. Selecting
+a card is presentation only. A card that names several curves does not move
+the depth view.
 
 Structure
 ---------
+_CardText
+    The card lines, top-left, in a scroll area.
 RefusalsPanel
     The list, the card, and the out-of-date mark.
 """
@@ -24,6 +28,64 @@ from polish_ui.refusals import RefusalCard
 _OUT_OF_DATE = "(Out of date) "
 
 
+class _CardText(QtWidgets.QScrollArea):
+    """The card lines, top-left, scrolling when they are taller than the area. UXC7, UXC5.
+
+    A word-wrapped label in a resizable scroll area is given the viewport
+    height and then crushed, so a long card is clipped and a short one sits
+    in the middle. The label keeps the height of its wrap, and the area
+    aligns it to the top left.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWidgetResizable(True)
+        self.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        self.setAlignment(QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignTop)
+        self.label = QtWidgets.QLabel("")
+        self.label.setWordWrap(True)
+        self.label.setAlignment(QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignTop)
+        self.label.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
+        policy = self.label.sizePolicy()
+        policy.setVerticalPolicy(QtWidgets.QSizePolicy.Policy.Minimum)
+        policy.setHeightForWidth(True)
+        self.label.setSizePolicy(policy)
+        self.setWidget(self.label)
+        self._fitting = False
+
+    def set_text(self, text: str) -> None:
+        """Replace the card lines and fit them to this width. UXC7."""
+
+        self.label.setText(text)
+        self._fit()
+
+    def resizeEvent(self, event) -> None:
+        """Refit when the area's width changes. UXC7."""
+
+        super().resizeEvent(event)
+        self._fit()
+
+    def _fit(self) -> None:
+        """Lock the label to the height of its wrap so the area can scroll. UXC7."""
+
+        if self._fitting:
+            return
+        width = self.viewport().width()
+        if width <= 0:
+            return
+        self._fitting = True
+        try:
+            height = self.label.heightForWidth(width)
+            if height < 1:
+                height = self.label.sizeHint().height()
+            if self.label.minimumHeight() != height or self.label.maximumHeight() != height:
+                self.label.setMinimumHeight(height)
+                self.label.setMaximumHeight(height)
+        finally:
+            self._fitting = False
+
+
 class RefusalsPanel(QtWidgets.QWidget):
     """Refusals beside the findings list. D106, UXC7."""
 
@@ -38,13 +100,12 @@ class RefusalsPanel(QtWidgets.QWidget):
         self._causes: dict[int, str] = {}
         self.list = QtWidgets.QListWidget()
         self.list.currentRowChanged.connect(self._show_row)
-        self.detail = QtWidgets.QLabel("")
-        self.detail.setWordWrap(True)
-        self.detail.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.detail_scroll = _CardText()
+        self.detail = self.detail_scroll.label
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.list, 2)
-        layout.addWidget(self.detail, 3)
+        layout.addWidget(self.detail_scroll, 3)
         self._show_empty()
 
     def count(self) -> int:
@@ -84,7 +145,7 @@ class RefusalsPanel(QtWidgets.QWidget):
         elif not self._cards:
             self._show_empty()
         else:
-            self.detail.setText("")
+            self.detail_scroll.set_text("")
             self.detail.setToolTip("")
         self.count_changed.emit(len(self._cards))
 
@@ -115,7 +176,7 @@ class RefusalsPanel(QtWidgets.QWidget):
         return item
 
     def _paint(self, item: QtWidgets.QListWidgetItem, card: RefusalCard) -> None:
-        stale = card.stage in self._stale
+        stale = any(stage in self._stale for stage in card.stages)
         title = f"{_OUT_OF_DATE}{card.title}" if stale else card.title
         item.setText(f"{title}\n{card.interval}")
         tip = card.tip
@@ -133,7 +194,7 @@ class RefusalsPanel(QtWidgets.QWidget):
                 self._show_empty()
             return
         card = self._cards[row]
-        self.detail.setText(
+        self.detail_scroll.set_text(
             "\n".join(
                 (
                     card.title,
@@ -145,10 +206,13 @@ class RefusalsPanel(QtWidgets.QWidget):
             )
         )
         self.detail.setToolTip(card.tip)
+        # Several curves have no single depth, so the view stays.
+        if not card.finding_id:
+            return
         finding = self._findings.get(card.finding_id)
         if finding is not None:
             self.finding_selected.emit(finding)
 
     def _show_empty(self) -> None:
-        self.detail.setText(wording.REFUSALS_NONE)
+        self.detail_scroll.set_text(wording.REFUSALS_NONE)
         self.detail.setToolTip("")
