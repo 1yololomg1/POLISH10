@@ -145,6 +145,11 @@ class _Messagebox:
     def showwarning(self, *_args, **_kwargs):
         return None
 
+    def askyesno(self, *_args, **_kwargs):
+        # A load-time memory or size question. Yes lets the load the test
+        # asked for continue. The L8b tests use their own box.
+        return True
+
     showinfo = showerror = showwarning
 
 

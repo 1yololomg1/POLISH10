@@ -217,20 +217,31 @@ _ROOT = None
 
 @pytest.fixture(scope="module", autouse=True)
 def _close_tk_root():
-    """Close the shared root after the dialog tests, if one was opened."""
+    """Hide the shared root after the dialog tests. Do not destroy it.
+
+    A second Tk() in this process fails with tcl_findLibrary once the first
+    interpreter has been destroyed. Later dialog tests reuse this root.
+    """
     yield
     global _ROOT
     if _ROOT is not None:
         try:
-            _ROOT.destroy()
+            _ROOT.withdraw()
         except _tk_mod.TclError:
-            pass
-        _ROOT = None
+            _ROOT = None
 
 
 def _root():
     """One Tk root for the dialog tests. A second Tk() in this process can fail."""
     global _ROOT
+    if _ROOT is None:
+        existing = getattr(_tk_mod, "_default_root", None)
+        if existing is not None:
+            try:
+                if existing.winfo_exists():
+                    _ROOT = existing
+            except _tk_mod.TclError:
+                _ROOT = None
     if _ROOT is None:
         _ROOT = _tk_mod.Tk()
     return _ROOT

@@ -2370,7 +2370,14 @@ from core.unit_standardization import IndustryUnitStandardizer
 
 class AdvancedPreprocessingApplication(WellLoadingMixin, AppUIMixin):
     """Main application class with advanced preprocessing capabilities"""
-    
+
+    # Load guards. The November 2025 threshold was 70. 85 because 70 percent
+    # is ordinary on a Windows machine with a browser open, and a warning
+    # that appears on every load gets ignored.
+    MAX_ACTIVE_WELLS = 20
+    LARGE_FILE_WARNING_MB = 100
+    MEMORY_WARNING_THRESHOLD = 85
+
     def __init__(self):
         # Initialize feature flags first
         if BETA_SYSTEM_AVAILABLE:
@@ -5481,19 +5488,164 @@ Your feedback contributes to software quality and reliability.
             else:
                 messagebox.showerror("Selection Error", f"Failed to set active well: {e}")
 
-    def on_remove_selected_wells(self):
+    def _selected_well_ids(self) -> list[str]:
+        """Well ids for every row selected in the Loaded Wells list."""
+        listbox = getattr(self, "well_listbox", None)
+        if listbox is None:
+            return []
+        selected = listbox.curselection()
+        if not selected:
+            return []
+        well_ids: list[str] = []
+        for index in selected:
+            display = str(listbox.get(index))
+            well_id = display.split("  |  ")[0]
+            if well_id and well_id not in well_ids:
+                well_ids.append(well_id)
+        return well_ids
+
+    def _well_display_name(self, well_id: str) -> str:
+        """The well's name, or its id when the stored record has no name."""
+        dataset = {}
+        datasets = getattr(self, "well_datasets", None)
+        if isinstance(datasets, dict):
+            dataset = datasets.get(well_id) or {}
+        info = dataset.get("well_info") if isinstance(dataset, dict) else None
+        if isinstance(info, dict):
+            name = str(info.get("well_name") or "").strip()
+            if name and name.upper() != "UNKNOWN":
+                return name
+        return well_id
+
+    def _confirm_remove_wells(self, names: list[str]) -> bool:
+        """Ask before removing wells. Cancel is the default and returns False.
+
+        The buttons are Remove and Cancel. Enter, Escape, and closing the
+        window cancel. Nothing is removed until Remove is pressed.
+        """
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Remove Selected")
+        dialog.transient(self.root)
+        dialog.resizable(False, False)
+        frame = ttk.Frame(dialog, padding=15)
+        frame.pack(fill="both", expand=True)
+        message = (
+            "Remove the selected wells?\n\n"
+            + "\n".join(names)
+            + "\n\nAny processing results that have not been exported are lost.\n"
+            "The wells can be loaded again from their files."
+        )
+        ttk.Label(frame, text=message, justify="left").pack(anchor="w")
+        buttons = ttk.Frame(frame)
+        buttons.pack(fill="x", pady=(12, 0))
+        choice = {"remove": False}
+
+        def on_remove() -> None:
+            choice["remove"] = True
+            dialog.destroy()
+
+        def on_cancel() -> None:
+            choice["remove"] = False
+            dialog.destroy()
+
+        remove_btn = tk.Button(buttons, text="Remove", command=on_remove, width=12, default=tk.NORMAL)
+        remove_btn.pack(side="left")
+        cancel_btn = tk.Button(buttons, text="Cancel", command=on_cancel, width=12, default=tk.ACTIVE)
+        cancel_btn.pack(side="left", padx=(8, 0))
+        dialog.protocol("WM_DELETE_WINDOW", on_cancel)
+        dialog.bind("<Return>", lambda _event: on_cancel())
+        dialog.bind("<Escape>", lambda _event: on_cancel())
+        dialog.update_idletasks()
+        cancel_btn.focus_set()
         try:
-            sel = self.well_listbox.curselection()
-            if not sel:
+            dialog.grab_set()
+        except tk.TclError:
+            pass
+        dialog.wait_window()
+        return bool(choice["remove"])
+
+    def _forget_wells(self, well_ids: list[str]) -> None:
+        """Remove well ids from every store that keeps them.
+
+        well_datasets is one dataset per well id. cohort_selected_well_ids
+        is the cohort list. crosswell_prior_manager.priors and
+        crosswell_priors are aggregate statistics, not one record per well:
+        a removed well cannot be subtracted from a median, so those caches
+        are cleared. A well-id key is dropped first if one was stored.
+        There is no other per-well cache. The on-screen undo stack lives in
+        processing_history and is cleared by reset_application_state when
+        the well on screen is one of the wells being removed.
+        """
+        removing = set(well_ids)
+        datasets = getattr(self, "well_datasets", None)
+        if isinstance(datasets, dict):
+            for well_id in well_ids:
+                datasets.pop(well_id, None)
+        selected = getattr(self, "cohort_selected_well_ids", None)
+        if isinstance(selected, list):
+            self.cohort_selected_well_ids = [well_id for well_id in selected if well_id not in removing]
+        self._clear_well_keyed_cache(getattr(self, "crosswell_priors", None), removing)
+        manager = getattr(self, "crosswell_prior_manager", None)
+        if manager is not None:
+            self._clear_well_keyed_cache(getattr(manager, "priors", None), removing)
+
+    def _clear_well_keyed_cache(self, store, well_ids: set[str]) -> None:
+        """Drop well-id keys, then clear the cache those wells were baked into."""
+        if not isinstance(store, dict):
+            return
+        for well_id in well_ids:
+            store.pop(well_id, None)
+        store.clear()
+
+    def _refresh_cohort_listbox(self) -> None:
+        """Rebuild the cohort list from the wells that are still loaded."""
+        listbox = getattr(self, "cohort_listbox", None)
+        if not listbox:
+            return
+        try:
+            listbox.delete(0, tk.END)
+            datasets = self.well_datasets if isinstance(getattr(self, "well_datasets", None), dict) else {}
+            for well_id in datasets:
+                if well_id != self.active_well_id:
+                    listbox.insert(tk.END, well_id)
+        except tk.TclError:
+            return
+
+    def _set_remaining_wells_status(self) -> None:
+        """Status line: how many wells are left, and the memory summary."""
+        datasets = self.well_datasets if isinstance(getattr(self, "well_datasets", None), dict) else {}
+        left = len(datasets)
+        noun = "well" if left == 1 else "wells"
+        summary = self.get_memory_usage_summary().replace("\n", " | ")
+        label = getattr(self, "status_label", None)
+        if label is None:
+            return
+        label.config(text=f"{left} {noun} left. {summary}")
+
+    def on_remove_selected_wells(self):
+        """Remove every selected well after the user confirms.
+
+        Cancel removes nothing. Remove drops each well from every store
+        keyed by well id. If the well on screen is among them, the screen
+        is cleared the way loading a file clears it, after the confirmation.
+        """
+        try:
+            well_ids = self._selected_well_ids()
+            if not well_ids:
                 return
-            display = self.well_listbox.get(sel[0])
-            wid = display.split("  |  ")[0]
-            if wid in self.well_datasets:
-                del self.well_datasets[wid]
-            if self.active_well_id == wid:
-                self.active_well_id = None
+            names = [self._well_display_name(well_id) for well_id in well_ids]
+            if not self._confirm_remove_wells(names):
+                return
+            if self.active_well_id in well_ids:
                 self.reset_application_state(prompt_if_unsaved=False)
+                self.active_well_id = None
+            self._forget_wells(well_ids)
+            gc.collect()
             self.update_well_list_display()
+            self._refresh_cohort_listbox()
+            for well_id in well_ids:
+                self.log_processing(f"Removed well: {well_id}")
+            self._set_remaining_wells_status()
         except Exception as remove_error:
             # Error removing well - log and continue
             self.handle_processing_error(
@@ -5509,6 +5661,10 @@ Your feedback contributes to software quality and reliability.
             filenames = filedialog.askopenfilenames(title="Select Multiple Data Files", filetypes=filetypes)
             if not filenames:
                 return
+            # Memory once, before any file is read and before the well on
+            # screen is stored. No leaves the session unchanged.
+            if not self.warn_if_memory_high():
+                return
             # Store the well on screen once, then drop its id. The loop puts
             # each new file on screen while that id would still be active, and
             # set_active_well would store the last new file under the old name.
@@ -5516,7 +5672,9 @@ Your feedback contributes to software quality and reliability.
             self.active_well_id = None
             # Load each file into datasets without disturbing final active selection until the end
             first_well_id = None
-            for fp in filenames:
+            loaded_count = 0
+            filenames = list(filenames)
+            for index, fp in enumerate(filenames):
                 try:
                     # Security: Validate and normalize file path
                     validated_path = SafeFileHandler.validate_file_path(fp)
@@ -5540,7 +5698,25 @@ Your feedback contributes to software quality and reliability.
                     
                     # Use validated path
                     fp = str(validated_path)
-                    
+
+                    # A new well at the limit stops the rest of the batch.
+                    # Reloading a file whose well is already stored does not count.
+                    if not self.check_well_count_limit(fp, notify=False):
+                        # This file and every file after it were not loaded.
+                        not_loaded = len(filenames) - index
+                        messagebox.showerror(
+                            "Well Limit Reached",
+                            f"Loaded {loaded_count}. {not_loaded} were not loaded.\n\n"
+                            f"Maximum of {self.MAX_ACTIVE_WELLS} wells can be loaded simultaneously.\n\n"
+                            "Remove a well first with \"Remove Selected\" in the well list on the Data tab."
+                        )
+                        break
+
+                    # No skips this file only. The others are still asked.
+                    if not self.check_file_size_warning(fp):
+                        self.log_processing(f"Skipped large file: {fp}")
+                        continue
+
                     # Clear transient state
                     self.reset_application_state(prompt_if_unsaved=False)
                     ext = os.path.splitext(fp)[1].lower()
@@ -5558,9 +5734,10 @@ Your feedback contributes to software quality and reliability.
                     self.analyze_curves()
                     # The stored well must carry the record that describes this file.
                     self._keep_loaded_curve_record()
-                    # Build dataset
-                    wid = self._gen_well_id_from_info(fp)
+                    # Build dataset. The same file replaces its stored well.
+                    wid = self._well_id_for_loaded_file(fp) or self._gen_well_id_from_info(fp)
                     self.well_datasets[wid] = self._dataset_from_current_state(fp)
+                    loaded_count += 1
                     if first_well_id is None:
                         first_well_id = wid
                     self.log_processing(f"Loaded well '{wid}' from {fp}")
@@ -9152,6 +9329,129 @@ Your feedback contributes to software quality and reliability.
         except Exception as e:
             messagebox.showerror("Error", f"Failed to stop processing:\n{str(e)}")
     
+    def _well_id_for_loaded_file(self, filepath: str) -> str | None:
+        """The stored well id for this file, when loading it would replace that well.
+
+        Checked before the file is read. The only identity available then is
+        the path already stored on the dataset.
+        """
+        if not filepath:
+            return None
+        target = os.path.normcase(os.path.normpath(str(filepath)))
+        datasets = getattr(self, "well_datasets", None)
+        if not isinstance(datasets, dict):
+            return None
+        for well_id, dataset in datasets.items():
+            if not isinstance(dataset, dict):
+                continue
+            stored = dataset.get("file_path") or ""
+            if not stored:
+                continue
+            if os.path.normcase(os.path.normpath(str(stored))) == target:
+                return str(well_id)
+        return None
+
+    def check_system_memory(self) -> tuple[float, bool]:
+        """Return system memory percent, and whether it is at the warning threshold.
+
+        When psutil is not available there is no memory warning: the percent
+        is 0 and the second value is False, so loading continues.
+        """
+        if not PSUTIL_AVAILABLE:
+            return 0.0, False
+        try:
+            memory = psutil.virtual_memory()
+            percent = float(memory.percent)
+        except (OSError, AttributeError, TypeError, ValueError, RuntimeError):
+            # A failed probe is not a high-memory reading. Loading goes on.
+            return 0.0, False
+        return percent, percent >= self.MEMORY_WARNING_THRESHOLD
+
+    def warn_if_memory_high(self) -> bool:
+        """Ask before loading when memory is at the threshold. False means stop.
+
+        No warning is shown when psutil is unavailable or memory is under
+        the threshold. True means the load continues.
+        """
+        mem_percent, is_critical = self.check_system_memory()
+        if not is_critical:
+            return True
+        return bool(messagebox.askyesno(
+            "Memory Warning",
+            f"System memory usage is at {mem_percent:.1f}%.\n\n"
+            "Loading more data may cause slowdowns or crashes.\n\n"
+            "Continue anyway?",
+            icon="warning",
+        ))
+
+    def check_well_count_limit(self, filepath: str | None = None, notify: bool = True) -> bool:
+        """True when this load is allowed. A file already loaded replaces its well.
+
+        A replacement does not count toward the limit. At the limit, a new
+        well is refused. notify shows the single-file message, which names
+        Remove Selected in the well list on the Data tab. A batch passes
+        notify=False and reports how many files were not loaded itself.
+        """
+        if filepath and self._well_id_for_loaded_file(filepath):
+            return True
+        datasets = self.well_datasets if isinstance(getattr(self, "well_datasets", None), dict) else {}
+        current_count = len(datasets)
+        if current_count < self.MAX_ACTIVE_WELLS:
+            return True
+        if notify:
+            messagebox.showerror(
+                "Well Limit Reached",
+                f"Maximum of {self.MAX_ACTIVE_WELLS} wells can be loaded simultaneously.\n\n"
+                f"Current wells loaded: {current_count}\n\n"
+                "Remove a well first with \"Remove Selected\" in the well list on the Data tab."
+            )
+        return False
+
+    def check_file_size_warning(self, filepath: str) -> bool:
+        """Ask before loading a file over the size warning. False means stop.
+
+        A file whose size cannot be read is allowed through. The security
+        size check has already accepted the path.
+        """
+        try:
+            size_bytes = os.path.getsize(filepath)
+        except OSError:
+            return True
+        size_mb = size_bytes / (1024 * 1024)
+        if size_mb <= self.LARGE_FILE_WARNING_MB:
+            return True
+        estimated_memory_mb = size_mb * 3
+        return bool(messagebox.askyesno(
+            "Large File Warning",
+            f"File size: {size_mb:.1f} MB\n"
+            f"Estimated memory usage: ~{estimated_memory_mb:.0f} MB\n\n"
+            "Large files may:\n"
+            "  • Take longer to load\n"
+            "  • Use significant memory\n"
+            "  • Slow down processing\n\n"
+            "Continue loading this file?",
+            icon="warning",
+        ))
+
+    def get_memory_usage_summary(self) -> str:
+        """One report of system memory, this process, and how many wells are loaded."""
+        if not PSUTIL_AVAILABLE:
+            return "Memory monitoring unavailable (psutil not installed)"
+        try:
+            memory = psutil.virtual_memory()
+            process = psutil.Process()
+            process_mem_mb = process.memory_info().rss / (1024 * 1024)
+        except (OSError, psutil.Error) as error:
+            return f"Error getting memory info: {error}"
+        used_gb = memory.used / (1024 ** 3)
+        total_gb = memory.total / (1024 ** 3)
+        datasets = self.well_datasets if isinstance(getattr(self, "well_datasets", None), dict) else {}
+        return (
+            f"System Memory: {float(memory.percent):.1f}% ({used_gb:.1f} GB / {total_gb:.1f} GB)\n"
+            f"This App: {process_mem_mb:.1f} MB\n"
+            f"Wells Loaded: {len(datasets)} / {self.MAX_ACTIVE_WELLS} max"
+        )
+
     def browse_file(self):
         """Browse for data file"""
         filetypes = [
@@ -9201,7 +9501,16 @@ Your feedback contributes to software quality and reliability.
         
         # Use validated path
         filepath = str(validated_path)
-        
+
+        # Well count, then memory, then file size. No, or the limit, stops
+        # the load before anything is read or the screen is reset.
+        if not self.check_well_count_limit(filepath):
+            return
+        if not self.warn_if_memory_high():
+            return
+        if not self.check_file_size_warning(filepath):
+            return
+
         try:
             # Store the well on screen before it is cleared. The path box
             # already names the file about to be loaded.
@@ -9258,7 +9567,7 @@ Your feedback contributes to software quality and reliability.
             
             # CRITICAL: Add well to well_datasets so it appears in "Loaded Wells" section
             if filepath:
-                well_id = self._gen_well_id_from_info(filepath)
+                well_id = self._well_id_for_loaded_file(filepath) or self._gen_well_id_from_info(filepath)
                 self.well_datasets[well_id] = self._dataset_from_current_state(filepath)
                 self.active_well_id = well_id
                 # Update the well listbox to show the loaded well

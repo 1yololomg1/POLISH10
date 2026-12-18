@@ -33,6 +33,11 @@ _EXTRA = (
     "draw_log_3d",
     "_depth_length_kind",
     "load_file",
+    "check_system_memory",
+    "warn_if_memory_high",
+    "check_well_count_limit",
+    "check_file_size_warning",
+    "_well_id_for_loaded_file",
     "analyze_curves",
     "_should_standardize_curve_family",
     "standardize_fractional_curves_on_upload",
@@ -66,6 +71,8 @@ def _load_extra() -> dict:
         "messagebox": l5._Messagebox(),
         "SafeFileHandler": _SafeFileHandler,
         "ERROR_TITLE_SECURITY": "Security",
+        # The compiled load checks must not ask about this machine's memory.
+        "PSUTIL_AVAILABLE": False,
         "BETA_SYSTEM_AVAILABLE": False,
         "LABEL_PROCESSED_DATA": "Processed Data",
         "LABEL_ORIGINAL_DATA": "Original Data",
@@ -113,6 +120,11 @@ _EXTRA_NS = _load_extra()
 
 def _equip(host) -> None:
     l5b._equip(host)
+    # The load checks read these off the instance. The class defaults live
+    # on AdvancedPreprocessingApplication; this host is a SimpleNamespace.
+    host.MAX_ACTIVE_WELLS = 20
+    host.LARGE_FILE_WARNING_MB = 100
+    host.MEMORY_WARNING_THRESHOLD = 85
     for name in _EXTRA:
         setattr(host, name, MethodType(_EXTRA_NS[name], host))
 
