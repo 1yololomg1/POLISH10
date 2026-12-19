@@ -437,12 +437,40 @@ def _depth_parameters() -> dict:
     }
 
 
+class _History:
+    """Records each saved processing state. The L5 history drops the arguments."""
+
+    def __init__(self):
+        self.saved: list[tuple[str, dict]] = []
+
+    def save_state(self, _data, _curve_info, operation_name, parameters=None):
+        self.saved.append((str(operation_name), dict(parameters or {})))
+
+    def clear_history(self):
+        return None
+
+
+def _assert_complete_state_says_no_correction(host) -> None:
+    """The saved Enhanced Processing Complete state says no correction was applied."""
+    saved = [
+        parameters
+        for name, parameters in host.processing_history.saved
+        if name == "Enhanced Processing Complete"
+    ]
+    if len(saved) != 1:
+        pytest.fail(f"Enhanced Processing Complete was saved {len(saved)} times")
+    applied = saved[0].get("environmental_corrections_applied")
+    if applied is not False:
+        pytest.fail(f"environmental_corrections_applied is {applied!r}, not False")
+
+
 def _start(env_on: bool):
     """Start Processing on the L5 well. Returns the host, the step record, and the error calls."""
     _PIPELINE_BOX.infos.clear()
     _PIPELINE_BOX.errors.clear()
     _PIPELINE_BOX.warnings.clear()
     host = l5._host(l5._fact4_frame(), l5._fact4_info())
+    host.processing_history = _History()
     host.root = _Root()
     host.status_label = _Label()
     host.progress_bar = _Label()
@@ -499,13 +527,14 @@ def _start(env_on: bool):
 
 def test_start_processing_with_the_switch_off_does_not_run_the_environmental_step():
     """The switch defaults off. Start Processing must not call the step or an error dialog."""
-    _host, record, errors = _start(False)
+    host, record, errors = _start(False)
     if record["calls"] != 0:
         pytest.fail(f"the environmental step was called {record['calls']} times")
     if errors:
         pytest.fail(f"show_error_dialog was called: {errors}")
     if _PIPELINE_BOX.errors or _PIPELINE_BOX.infos:
         pytest.fail(f"a dialog was shown: {_PIPELINE_BOX.errors} {_PIPELINE_BOX.infos}")
+    _assert_complete_state_says_no_correction(host)
 
 
 def test_start_processing_with_the_switch_on_shows_the_notice_once_and_keeps_the_values():
@@ -529,6 +558,7 @@ def test_start_processing_with_the_switch_on_shows_the_notice_once_and_keeps_the
         pytest.fail(f"show_error_dialog was called: {errors}")
     if _PIPELINE["ENV_CORRECTIONS_NOT_AVAILABLE"] != _NOTICE:
         pytest.fail("the compiled notice is not the sentence this version shows")
+    _assert_complete_state_says_no_correction(host)
 
 
 def test_depth_data_error_dialog_names_the_value_error():

@@ -5656,6 +5656,10 @@ Your feedback contributes to software quality and reliability.
             )
 
     def load_multiple_files(self):
+        # Remembered before the id is dropped. Restored when no file loads.
+        previous_well_id = None
+        dropped_active = False
+        first_well_id = None
         try:
             filetypes = [("LAS files", "*.las"), ("DLIS/LIS files", "*.dlis *.lis"), ("CSV files", "*.csv"), ("Excel files", "*.xlsx *.xls"), ("All files", "*.*")]
             filenames = filedialog.askopenfilenames(title="Select Multiple Data Files", filetypes=filetypes)
@@ -5669,9 +5673,10 @@ Your feedback contributes to software quality and reliability.
             # each new file on screen while that id would still be active, and
             # set_active_well would store the last new file under the old name.
             self._save_active_well_to_dataset()
+            previous_well_id = self.active_well_id
             self.active_well_id = None
+            dropped_active = True
             # Load each file into datasets without disturbing final active selection until the end
-            first_well_id = None
             loaded_count = 0
             filenames = list(filenames)
             for index, fp in enumerate(filenames):
@@ -5753,13 +5758,32 @@ Your feedback contributes to software quality and reliability.
                         self.error_handler.handle_error(e, context, severity=ErrorSeverity.ERROR)
                     else:
                         messagebox.showerror("Load Error", f"Failed to load file {fp}: {e}")
-            # Set active to the first loaded well and refresh list
+            # The first file that loaded becomes active. When none loaded,
+            # the well that was on screen is put back, including after a
+            # read that failed once the screen had already been cleared.
             if first_well_id:
                 self.set_active_well(first_well_id)
+            elif (
+                previous_well_id
+                and isinstance(self.well_datasets, dict)
+                and previous_well_id in self.well_datasets
+            ):
+                self.set_active_well(previous_well_id)
             self.update_well_list_display()
             # After all wells are in well_datasets, sync NULL (prompt only on conflict)
             self._reconcile_null_value_convention(allow_prompt=True)
         except Exception as e:
+            # An unexpected error after the id was dropped must not leave
+            # the session with no active well when nothing new was loaded.
+            if (
+                dropped_active
+                and not first_well_id
+                and previous_well_id
+                and self.active_well_id is None
+                and isinstance(getattr(self, "well_datasets", None), dict)
+                and previous_well_id in self.well_datasets
+            ):
+                self.set_active_well(previous_well_id)
             if self.error_handler:
                 context = self.error_handler.create_context(
                     operation="Batch File Loading",
@@ -11462,7 +11486,9 @@ Your feedback contributes to software quality and reliability.
                 {
                     'curves_processed': len(self.processed_data.columns),
                     'zones_detected': len(zones) if zones else 0,
-                    'environmental_corrections_applied': True,
+                    # This version applies no environmental correction,
+                    # whatever the switch says.
+                    'environmental_corrections_applied': False,
                     'scale_aware_processing': True,
                     'zone_aware_processing': bool(zones)
                 }
