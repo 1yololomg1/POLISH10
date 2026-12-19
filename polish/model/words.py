@@ -1,0 +1,170 @@
+"""Display words for every code the window can show. D100, UXC2, UXC9.
+
+The glossary's wording column is the only source. ``words`` raises for a
+member that has none. Nothing falls back to the code.
+
+Structure
+---------
+WORDS
+    One sentence for each member of the enums the window shows.
+words
+    Look up that sentence.
+STAGE_NAMES, structural_sentence, validation_wording
+    Stage titles and the two UXC sentences that name a stage or a rule set.
+"""
+
+from __future__ import annotations
+
+from enum import Enum
+
+from polish.model.dataset import DepthDirection, DepthRegularity
+from polish.model.states import (
+    BlockType,
+    CurveRole,
+    DependencyState,
+    EvidenceTier,
+    GapClass,
+    GapFillOutcome,
+    IssueDisposition,
+    MethodOutcome,
+    OutputInclusion,
+    ProcessingEligibility,
+    SampleStatus,
+    StageStatus,
+    UnitInterpretation,
+    UserAction,
+    ValidationOutcome,
+)
+
+# Title-case names for Stages 0-10. The shell's STAGES tuple is this list.
+# UXC2's structural sentence is built from the name of the stage that refused.
+STAGE_NAMES = (
+    "Ingest",
+    "Depth Axis",
+    "Identification",
+    "Units",
+    "Validity",
+    "Resampling",
+    "Derivation",
+    "Gap Filling",
+    "Denoising",
+    "Manifest",
+    "Export",
+)
+
+# Glossary wording column, approved 3 Dec 2026 (D100). Block-type cells omit
+# the trailing "Avoid …" sentence. PASSED and REFUSED_STRUCTURAL keep the
+# glossary templates; validation_wording and structural_sentence fill them in.
+WORDS: dict[Enum, str] = {
+    CurveRole.INDEX: "Depth index",
+    CurveRole.MEASURED_LOG: "Measured log",
+    CurveRole.DRILLING: "Drilling measurement",
+    CurveRole.ANCILLARY: "Supporting data: shown, not processed",
+    CurveRole.SYNTHETIC_SOURCE: "Vendor-computed: never treated as measured",
+    CurveRole.GEOMETRIC_REFERENCE: "Geometric reference (TVD)",
+    CurveRole.UNKNOWN: "Role not established",
+    EvidenceTier.CITED: "Identified from a published source",
+    EvidenceTier.OBSERVED: "Identified from the file",
+    EvidenceTier.USER_DEFINED: "User-mapped — not identified by POLISH",
+    EvidenceTier.PROPOSED: "Suggested by POLISH, not confirmed",
+    EvidenceTier.NO_MATCH: "Not identified",
+    ProcessingEligibility.ELIGIBLE: "Can be processed",
+    ProcessingEligibility.NOT_ELIGIBLE_NO_FAMILY: "Not processed: no curve family",
+    ProcessingEligibility.NOT_ELIGIBLE_LOW_TIER: "Not processed: identification not confirmed",
+    ProcessingEligibility.NOT_ELIGIBLE_UNIT_UNRESOLVED: "Not processed: unit not resolved",
+    ProcessingEligibility.NOT_ELIGIBLE_ROLE: "Not processed: role excludes it",
+    UnitInterpretation.RECOGNISED: "Unit recognised",
+    UnitInterpretation.ABSENT: "No unit in the file",
+    UnitInterpretation.EMPTY: "Unit field blank",
+    UnitInterpretation.UNRECOGNISED: "Unit not recognised",
+    UnitInterpretation.INCOMPATIBLE_WITH_FAMILY: "Unit does not fit this curve family",
+    ValidationOutcome.PASSED: "Validated against rule set vX.Y",
+    ValidationOutcome.PLAUSIBILITY_WARNING: "Plausibility warning",
+    ValidationOutcome.HARD_VIOLATION_EXCLUDED: "Measured value excluded from processing",
+    ValidationOutcome.NOT_ELIGIBLE: "Not automatically validated",
+    ValidationOutcome.PENDING: "Validation pending",
+    ValidationOutcome.NOT_APPLICABLE: "Validation method not applicable",
+    SampleStatus.MEASURED: "Measured value",
+    SampleStatus.INVALID: "Outside a hard limit",
+    SampleStatus.ABSENT: "No value",
+    SampleStatus.CREATED: "Created by POLISH",
+    SampleStatus.CHANGED: "Changed by POLISH",
+    SampleStatus.RESAMPLED: "Resampled",
+    OutputInclusion.PENDING_DECISION: "Keep or exclude: not decided",
+    OutputInclusion.EXCLUDED: "Left out of the processed file",
+    OutputInclusion.KEPT: "Kept in the processed file",
+    GapClass.OUTSIDE_INTERVAL: "Outside the logged interval",
+    GapClass.TOOL_ABSENCE_EVIDENCED: "Likely tool not run here (shared gap)",
+    GapClass.DROPOUT: "Short dropout",
+    GapClass.AMBIGUOUS: "Unexplained gap",
+    GapFillOutcome.NOT_REQUESTED: "Not filled: not requested",
+    GapFillOutcome.FILLED: "Filled by POLISH",
+    GapFillOutcome.REFUSED: "Not filled: POLISH declined (reason shown)",
+    GapFillOutcome.NOT_FILLABLE: "Cannot be filled",
+    MethodOutcome.RUN: "Run",
+    MethodOutcome.NOT_RUN_PRECONDITION: "This method was not run",
+    MethodOutcome.NOT_RUN_NOT_REQUESTED: "Not requested",
+    BlockType.INFORMATIONAL: "Recorded — no action required",
+    BlockType.AMBIGUOUS_INTERPRETATION: "Your decision is required",
+    BlockType.RULE_DEPENDENT_WARNING: "Map explicitly to continue this analysis",
+    BlockType.SCIENTIFIC_PRECONDITION_FAILURE: "This method was not run",
+    BlockType.STRUCTURAL_DATA_FAILURE: "This file cannot proceed past Depth Axis",
+    BlockType.EXPORT_CONFORMANCE_FAILURE: "Export is blocked until this is corrected",
+    IssueDisposition.UNDISPOSITIONED: "Open",
+    IssueDisposition.RESOLVED: "Resolved",
+    IssueDisposition.ACCEPTED: "Acknowledged",
+    IssueDisposition.DEFERRED: "Deferred",
+    IssueDisposition.DECLINED_BY_POLISH: "Not done by POLISH",
+    DependencyState.CURRENT: "Up to date",
+    DependencyState.STALE: "Out of date: an earlier input changed",
+    StageStatus.NOT_RUN: "Not run yet",
+    StageStatus.RUNNING: "Running",
+    StageStatus.COMPLETE: "Done",
+    StageStatus.STALE: "Out of date: an earlier input changed",
+    StageStatus.BLOCKED: "Blocked",
+    StageStatus.REFUSED_STRUCTURAL: "This file cannot proceed past Depth Axis",
+    UserAction.ACKNOWLEDGE: "Acknowledge",
+    UserAction.DEFER: "Defer (reason required)",
+    UserAction.CHOOSE_OPTION: "Choose (reason required)",
+    UserAction.REJECT_PROPOSAL: "Reject POLISH's proposal (reason required)",
+    UserAction.MAP_EXPLICITLY: "Map explicitly (reason required)",
+    DepthDirection.ASCENDING: "Depth increases down the file",
+    DepthDirection.DESCENDING: "Depth decreases down the file (bottom-up log)",
+    DepthRegularity.REGULAR: "Evenly spaced",
+    DepthRegularity.IRREGULAR: "Unevenly spaced",
+}
+
+
+def words(member: Enum) -> str:
+    """The glossary wording for one enum member. D100.
+
+    Raises
+    ------
+    KeyError
+        ``member`` has no approved words. The code is not substituted.
+    """
+
+    try:
+        return WORDS[member]
+    except KeyError:
+        raise KeyError(f"{member!r} has no display words") from None
+
+
+def structural_sentence(stage_name: str) -> str:
+    """UXC2 structural stop, naming the stage that refused. UXC2, D100.
+
+    The glossary's "past Depth Axis" sentence is this rule for Stage 1, which
+    is the worked example. A Stage 0 refusal names Ingest.
+    """
+
+    return f"This file cannot proceed past {stage_name}"
+
+
+def validation_wording(outcome: ValidationOutcome, rule_set_version: str | None) -> str:
+    """The UXC9 status sentence for one validation outcome. UXC9, D100."""
+
+    if outcome is ValidationOutcome.PASSED:
+        if not rule_set_version:
+            return "PASSED (no rule-set version recorded)"
+        return f"Validated against rule set v{rule_set_version}"
+    return words(outcome)
