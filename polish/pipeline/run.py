@@ -29,7 +29,7 @@ progress hook does not promise an order.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 
@@ -65,7 +65,8 @@ class WellRun:
     decisions a stage used, in order: NULL choices, depth-unit choices,
     mappings, prefix strips, pass choices, unit choices.
     ``reasked`` are decisions a stage used whose question is raised again.
-    ``session_load`` is the load of that question set. This run does not
+    ``session_load`` is the load of that question set. The session's
+    ``asked_again`` holds the ids in ``reasked``. This run does not
     answer the changed-file question.
     """
 
@@ -276,7 +277,7 @@ def run_well(
     app_data: Path | None = None,
     progress: ProgressHook | None = None,
 ) -> WellRun:
-    """Run Stages 0-4 with the session saved beside ``path``. D98, D48, D66, D91, D93, D94, D103, C5.
+    """Run Stages 0-4 with the session saved beside ``path``. D98, D48, D66, D91, D93, D94, D96, D103, C5.
 
     Does not write a session file, a table, or a folder. Does not answer the
     changed-file question. A stage runs only when the stage before it is
@@ -368,6 +369,11 @@ def run_well(
             restored = null_restored + depth_restored + later_restored
     findings = _question_set((ingested, depth, identification, units, validity), restored)
     session_load = load_session(file_path, findings, app_data=app_data)
+    asked_again = frozenset(item.decision_id for item in reasked)
+    session_load = replace(
+        session_load,
+        session=replace(session_load.session, asked_again=asked_again),
+    )
     return WellRun(
         file_path,
         ingested,

@@ -14,8 +14,8 @@ save_preferences
 A hash match re-applies decisions that still match a finding. A decision that
 does not match is reported and kept. The same filename with a different hash
 raises one ambiguous finding, listing USE_SAVED_DECISIONS and START_FRESH,
-and applies none of that file until the user chooses. The old session file
-is renamed and kept before either choice takes effect. The only carry-over
+and applies none of that file until the user chooses. The replay is worked
+out before the old session file is renamed and kept. The only carry-over
 from another well is local_decisions.json, applied as DEFAULT_APPLIED and
 listed, and that carry-over stays after either choice.
 """
@@ -102,7 +102,9 @@ class Session:
     ``findings`` are in memory so outstanding() can be answered. They are
     not written. ``held_ids`` are records kept in history and not in force:
     a hash mismatch holds every decision from the file, and a decision that
-    no longer matches its finding is held the same way.
+    no longer matches its finding is held the same way. ``asked_again`` are
+    decision ids a stage used whose question was raised again. They are not
+    written.
     """
 
     schema_version: str
@@ -112,6 +114,7 @@ class Session:
     findings: tuple[FindingRecord, ...]
     held_ids: frozenset[str] = frozenset()
     hold: bool = False
+    asked_again: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         if self.schema_version != _SESSION_SCHEMA_VERSION:
@@ -128,6 +131,8 @@ class Session:
             raise TypeError("held_ids must be a frozenset of str")
         if type(self.hold) is not bool:
             raise TypeError("hold must be a bool")
+        if type(self.asked_again) is not frozenset or not all(isinstance(item, str) for item in self.asked_again):
+            raise TypeError("asked_again must be a frozenset of str")
 
 
 @dataclass(frozen=True)
@@ -236,18 +241,21 @@ def load_session(
     *,
     app_data: Path | None = None,
 ) -> SessionLoad:
-    """Load the session beside ``input_path``, or report that there is none. D48, D63, D96, OD-22.
+    """Load the session beside ``input_path``, or report that there is none. D48, D63, D96, D98, OD-22.
 
     No session file means no decision from any other well's session is
     applied. Entries in local_decisions.json are still applied to matching
     findings, with actor DEFAULT_APPLIED, and listed. Mapping rows are not
     applied here; Stage 2 reads those through its loader.
 
-    A matching hash re-validates each current decision. One that no longer
-    matches a finding is reported and kept. A different hash on this filename
-    reports the ambiguous finding, with USE_SAVED_DECISIONS and
-    START_FRESH, and applies none of the file. The file stays where it is
-    until the user chooses.
+    A matching hash re-validates each current decision. When two records on
+    one finding are linked by nothing, the later one is considered and the
+    earlier one is history. One that no longer matches a finding is reported
+    and kept. Answers to session notices are matched with the notices this
+    load raises, after the stage findings are matched. A different hash on
+    this filename reports the ambiguous finding, with USE_SAVED_DECISIONS
+    and START_FRESH, and applies none of the file. The file stays where it
+    is until the user chooses. Loading does not rewrite the file.
 
     Parameters
     ----------
@@ -285,9 +293,13 @@ def load_session(
             reported.append(_hash_mismatch(file_hash, payload["file_hash"]))
         else:
             by_id = {item.id: item for item in findings}
-            from polish.decisions.apply import current_decisions
-
-            for decision in current_decisions(records, frozenset()).values():
+            considered, earlier = _later_on_each_finding(records)
+            held.update(earlier)
+            notice_answers: list[DecisionRecord] = []
+            for decision in considered:
+                if _answers_session_notice(decision):
+                    notice_answers.append(decision)
+                    continue
                 finding = by_id.get(decision.finding_id)
                 if finding is None:
                     held.add(decision.decision_id)
@@ -303,6 +315,18 @@ def load_session(
                 else:
                     held.add(decision.decision_id)
                     reported.append(_unmatched(decision, problem))
+            raised = {item.id: item for item in reported}
+            closed: set[str] = set()
+            for decision in notice_answers:
+                notice = raised.get(decision.finding_id)
+                if notice is not None and evidence_digest(notice) == decision.evidence_digest:
+                    problem = _revalidate(decision, notice)
+                    if problem is None:
+                        applied.append(decision)
+                        closed.add(notice.id)
+                        continue
+                held.add(decision.decision_id)
+            reported = [item for item in reported if item.id not in closed]
     defaults = _defaults(findings, records, held, file_hash, app_data)
     session = Session(
         _SESSION_SCHEMA_VERSION,
@@ -340,17 +364,19 @@ def choose_changed_file(
     *,
     timestamp: datetime | None = None,
 ) -> SessionLoad:
-    """Answer the changed-file question. D48.
+    """Answer the changed-file question. D48, D96.
 
-    Before either choice takes effect, the session file beside the input is
-    renamed to ``kept_session_path``. If that name already exists, a finding
-    is raised and nothing is written or renamed. USE_SAVED_DECISIONS
-    re-validates each decision that was in force in the old file. One that
-    still matches is recorded again as a new USER decision for the new file
-    hash, superseding the held one. One that does not match is listed and
-    left only in the kept file. START_FRESH applies no decision from the old
-    session. After either choice the held state is clear, so save_session
-    can write the new file hash. Rules already saved for all wells stay.
+    The replay is worked out before the session file beside the input is
+    renamed to ``kept_session_path``, so a failure leaves that file where it
+    was. If that name already exists, a finding is raised and nothing is
+    written or renamed. USE_SAVED_DECISIONS re-validates each decision that
+    was considered in the old file. One that still matches is recorded again
+    as a new USER decision for the new file hash, superseding the held one.
+    One that does not match is listed and left only in the kept file.
+    Answers to session notices are skipped. START_FRESH applies no decision
+    from the old session. After either choice the held state is clear, so
+    save_session can write the new file hash. Rules already saved for all
+    wells stay.
 
     Parameters
     ----------
@@ -403,10 +429,10 @@ def choose_changed_file(
         raise TypeError("timestamp must be a datetime or None")
     _changed_file_finding(session)
     versions = versions_in_force()
+    fresh, reported, history = _replay(session, file_records, option, when, versions)
     os.replace(source, archive)
     if archive.read_bytes() != raw:
         raise ValueError("The kept session file is not the file that was renamed.")
-    fresh, reported, history = _replay(session, file_records, option, when, versions)
     file_ids = {item.decision_id for item in file_records}
     defaults = tuple(
         item
@@ -564,6 +590,35 @@ def _defaults(
     return built
 
 
+def _later_on_each_finding(
+    records: tuple[DecisionRecord, ...],
+) -> tuple[tuple[DecisionRecord, ...], frozenset[str]]:
+    """The later unsuperseded record on each finding. D96.
+
+    Records are append-only. When two records on one finding are linked by
+    nothing, the later one is considered and the earlier id is history.
+    """
+
+    superseded = {item.supersedes for item in records if item.supersedes is not None}
+    latest: dict[str, DecisionRecord] = {}
+    earlier: set[str] = set()
+    for item in records:
+        if item.decision_id in superseded:
+            continue
+        previous = latest.get(item.finding_id)
+        if previous is not None:
+            earlier.add(previous.decision_id)
+        latest[item.finding_id] = item
+    return tuple(latest.values()), frozenset(earlier)
+
+
+def _answers_session_notice(decision: DecisionRecord) -> bool:
+    """True when this record answers a check in ``_SESSION_CHECKS``. D96."""
+
+    parts = decision.finding_id.split(".")
+    return len(parts) >= 3 and parts[1] in CHECKS
+
+
 def _revalidate(decision: DecisionRecord, finding: FindingRecord) -> str | None:
     from polish.decisions.apply import listed_options
     from polish.model.states import permitted_actions
@@ -595,14 +650,16 @@ def _replay(
 ) -> tuple[tuple[DecisionRecord, ...], tuple[FindingRecord, ...], tuple[DecisionRecord, ...]]:
     if option == "START_FRESH":
         return (), (), ()
-    from polish.decisions.apply import current_decisions
 
     by_id = {item.decision_id: item for item in file_records}
     findings = {item.id: item for item in session.findings}
     keep: set[str] = set()
     fresh: list[DecisionRecord] = []
     reported: list[FindingRecord] = []
-    for decision in current_decisions(file_records, frozenset()).values():
+    considered, _earlier = _later_on_each_finding(file_records)
+    for decision in considered:
+        if _answers_session_notice(decision):
+            continue
         finding = findings.get(decision.finding_id)
         if finding is None:
             reported.append(_unmatched(decision, "no finding has this id"))

@@ -4,6 +4,7 @@ Structure
 ---------
 apply_decision
     Check the action, the scope, and the family, then append one record.
+    A new answer replaces the one before it, held or not.
 explicit_mappings
     THIS_ITEM mappings Stage 2 takes as an input.
 unit_choices
@@ -20,6 +21,8 @@ listed_options
     The options a finding already lists.
 current_decisions
     The records nothing else has superseded.
+_decision_to_replace, _replacement_digest
+    The answer a new record replaces, and the digest that replacement keeps.
 """
 
 from __future__ import annotations
@@ -133,6 +136,46 @@ def current_decisions(decisions: tuple[DecisionRecord, ...], held_ids: frozenset
             raise ValueError(f"Finding {item.finding_id} has two decisions that nothing supersedes.")
         current[item.finding_id] = item
     return current
+
+
+def _decision_to_replace(
+    decisions: tuple[DecisionRecord, ...],
+    held_ids: frozenset[str],
+    finding_id: str,
+) -> DecisionRecord | None:
+    """The answer a new record on this finding replaces. D96.
+
+    The answer in force is replaced when there is one. When the previous
+    answer is held, the last record on that finding that nothing supersedes
+    is replaced, so a new answer is linked to a held one.
+    """
+
+    current = current_decisions(decisions, held_ids).get(finding_id)
+    if current is not None:
+        return current
+    superseded = {item.supersedes for item in decisions if item.supersedes is not None}
+    last: DecisionRecord | None = None
+    for item in decisions:
+        if item.finding_id == finding_id and item.decision_id not in superseded:
+            last = item
+    return last
+
+
+def _replacement_digest(
+    finding: FindingRecord,
+    replaced: DecisionRecord | None,
+    asked_again: frozenset[str],
+) -> str:
+    """The digest a replacement answer records. D96, D98.
+
+    When a stage used an answer and its question was asked again, the next
+    run compares the replacement with the question as first asked. The
+    replacement keeps the replaced answer's digest in that case.
+    """
+
+    if replaced is not None and replaced.decision_id in asked_again:
+        return replaced.evidence_digest
+    return evidence_digest(finding)
 
 
 def explicit_mappings(session: object) -> tuple[ExplicitMapping, ...]:
@@ -496,7 +539,11 @@ def apply_decision(
     app_data: Path | None = None,
     timestamp: datetime | None = None,
 ) -> object:
-    """Append one decision, or refuse it. D79, D86, D91, D92, D96, UXC2, UXC4, OD-22.
+    """Append one decision, or refuse it. D79, D86, D91, D92, D96, D98, UXC2, UXC4, OD-22.
+
+    A new answer replaces the answer in force or, when there is none, the
+    last answer on that finding that nothing supersedes. When that replaced
+    answer is in ``asked_again``, the new record keeps its evidence digest.
 
     The action must be one ``permitted_actions`` allows for the finding's
     block type. STRUCTURAL_DATA_FAILURE, SCIENTIFIC_PRECONDITION_FAILURE and
@@ -584,8 +631,9 @@ def apply_decision(
         raise TypeError("timestamp must be a datetime or None")
     versions = versions_in_force()
     decision_id = f"dec-{uuid.uuid4().hex}"
-    current = current_decisions(session.decisions, session.held_ids).get(finding.id)
-    supersedes = None if current is None else current.decision_id
+    replaced = _decision_to_replace(session.decisions, session.held_ids, finding.id)
+    supersedes = None if replaced is None else replaced.decision_id
+    digest = _replacement_digest(finding, replaced, session.asked_again)
     if scope is DecisionScope.LOCAL_RULE:
         root = _app_data(app_data)
         directory = tables_directory(root)
@@ -625,7 +673,7 @@ def apply_decision(
         versions_in_force=versions,
         input_file_hash=session.file_hash,
         supersedes=supersedes,
-        evidence_digest=evidence_digest(finding),
+        evidence_digest=digest,
         family_id=family,
         user_label=user_label if action is UserAction.MAP_EXPLICITLY else None,
         role=None if mapped_role is None else mapped_role.value,
@@ -641,6 +689,7 @@ def apply_decision(
         findings=findings,
         held_ids=session.held_ids,
         hold=session.hold,
+        asked_again=session.asked_again,
     )
 
 

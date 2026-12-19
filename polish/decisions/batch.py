@@ -347,7 +347,11 @@ def commit_batch(
     reason: str = "",
     timestamp: datetime | None = None,
 ) -> object:
-    """Record one batch. Writes nothing to app-data. D103, UXC4, D35, D82.
+    """Record one batch. Writes nothing to app-data. D103, UXC4, D35, D82, D96, D98.
+
+    A new record replaces the answer in force or, when there is none, the
+    last answer on that finding that nothing supersedes. A prefix strip that
+    replaces an answer in ``asked_again`` keeps that answer's evidence digest.
 
     ``excluded`` holds member ids. At least one member must remain. A strip
     is one CHOOSE_OPTION on the group, scope DETECTED_GROUP, with a new
@@ -369,7 +373,7 @@ def commit_batch(
         reason, or an acknowledge member was decided since the proposal.
     """
 
-    from polish.decisions.apply import current_decisions, listed_options
+    from polish.decisions.apply import _decision_to_replace, _replacement_digest, listed_options
     from polish.decisions.session import Session
 
     if not isinstance(session, Session):
@@ -393,7 +397,6 @@ def commit_batch(
     versions = versions_in_force()
     batch_id = f"batch-{uuid.uuid4().hex}"
     by_id = {item.id: item for item in session.findings}
-    current = current_decisions(session.decisions, session.held_ids)
     if proposal.kind is BatchKind.PREFIX_STRIP:
         if reason.strip() == "":
             raise ValueError("A prefix strip requires a reason.")
@@ -403,7 +406,7 @@ def commit_batch(
         option = f"Strip {_group_value(proposal, 'prefix')}"
         if option not in listed_options(finding):
             raise ValueError(f"{option!r} is not an option this finding lists.")
-        previous = current.get(finding.id)
+        previous = _decision_to_replace(session.decisions, session.held_ids, finding.id)
         excluded_refs = tuple(member.member_id for member in proposal.members if member.member_id in excluded)
         record = _record(
             finding,
@@ -418,6 +421,7 @@ def commit_batch(
             None if previous is None else previous.decision_id,
             batch_id,
             excluded_refs,
+            _replacement_digest(finding, previous, session.asked_again),
         )
         records = (record,)
     else:
@@ -428,7 +432,7 @@ def commit_batch(
             if finding is None or finding.id not in open_ids:
                 shown = member.finding_id if finding is None else finding.id
                 raise ValueError(f"Finding {shown} was decided since this proposal was built.")
-            previous = current.get(finding.id)
+            previous = _decision_to_replace(session.decisions, session.held_ids, finding.id)
             records_list.append(
                 _record(
                     finding,
@@ -443,6 +447,7 @@ def commit_batch(
                     None if previous is None else previous.decision_id,
                     batch_id,
                     (),
+                    evidence_digest(finding),
                 )
             )
         records = tuple(records_list)
@@ -454,6 +459,7 @@ def commit_batch(
         findings=session.findings,
         held_ids=session.held_ids,
         hold=session.hold,
+        asked_again=session.asked_again,
     )
 
 
@@ -470,6 +476,7 @@ def _record(
     supersedes: str | None,
     batch_id: str,
     excluded: tuple[str, ...],
+    digest: str,
 ) -> DecisionRecord:
     return DecisionRecord(
         decision_id=f"dec-{uuid.uuid4().hex}",
@@ -484,7 +491,7 @@ def _record(
         versions_in_force=versions,
         input_file_hash=file_hash,
         supersedes=supersedes,
-        evidence_digest=evidence_digest(finding),
+        evidence_digest=digest,
         batch_id=batch_id,
         excluded=excluded,
     )
