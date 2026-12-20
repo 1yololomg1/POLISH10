@@ -1,4 +1,4 @@
-# POLISH — Decision Register (D1–D106)
+# POLISH — Decision Register (D1–D107)
 
 **Compiled 13 September 2026. Revision 2** — external review folded in.
 Companion document to the four-pass review.
@@ -238,7 +238,7 @@ narrow to hold it. A reviewer should weight scepticism accordingly.
 |---|---|---|---|
 | D93 | Stage 3 reads a THIS_ITEM unit choice recorded on its unit question, the same way Stage 2 reads a THIS_ITEM mapping. Only a unit the file's spelling lists as a candidate can be chosen. A recorded choice that no longer matches the file is reported, not applied. Amendment (P13k, 20 Nov 2026): a unit may also be chosen when it is absent, empty or unknown and the curve has a family, from that family's canonical units. A curve with no family lists none (Claude's call, approved by the owner by sending P13k, 20 Nov 2026). | AC | NEW — owner AC, 23 Oct 2026. |
 | D94 | Stage 2 reads a recorded pass choice, for this well or saved for all wells, and records it as that family's default pass. Every pass stays preserved. A recorded choice whose pass is no longer present is reported, not applied. | AC | NEW — owner AC, 23 Oct 2026. |
-| D95 | The describe report and command (P16) are built before P14 and P15. This version runs Stages 0-4 with no decisions, reads no session, and shows every question as open. Session, staleness and batch sections are added after P15 (P16b). The human report is Markdown. | AC | NEW — owner AC, 23 Oct 2026. |
+| D95 | The describe report and command (P16) are built before P14 and P15. This version runs Stages 0-4 with no decisions, reads no session, and shows every question as open. Session, staleness and batch sections are added after P15 (P16b). The human report is Markdown. | AC | NEW — owner AC, 23 Oct 2026. AMENDED by P22: decisions, deferrals, session and export sections are in the review report (polish-review/1), written at export. The describe report stays as it is. |
 
 ## 16. Added 28 October 2026 (owner)
 
@@ -270,7 +270,7 @@ narrow to hold it. A reviewer should weight scepticism accordingly.
 
 | ID | Decision | Source | Status |
 |---|---|---|---|
-| D102 | Staleness is a stamp of what a stage result was built from: the answers it used, the rule and table versions in force, and the upstream results. Unchanged answers stay current. Only a changed answer is stale. A rules or table version change makes results and answers built on the old version stale, and the cause names the table and both versions. An answer that removed its own question stays applied. Until P28, any stale Stage 0–10 result or answer blocks export. Dispositions are not given a stale state, and decision history is not rewritten. | AC | NEW — owner AC, 23 Oct 2026 and 29 Oct 2026. |
+| D102 | Staleness is a stamp of what a stage result was built from: the answers it used, the rule and table versions in force, and the upstream results. Unchanged answers stay current. Only a changed answer is stale. A rules or table version change makes results and answers built on the old version stale, and the cause names the table and both versions. An answer that removed its own question stays applied. Until P28, any stale Stage 0–10 result or answer blocks export. Dispositions are not given a stale state, and decision history is not rewritten. | AC | NEW — owner AC, 23 Oct 2026 and 29 Oct 2026. AMENDED by P22: an answer that was replaced or held is history and does not block export by itself. |
 
 ## 21. Added 4 December 2026 (P15)
 
@@ -291,7 +291,13 @@ narrow to hold it. A reviewer should weight scepticism accordingly.
 |---|---|---|---|
 | D106 | Refusals panel and queue hierarchy (OD-25 brief 10 Q5 and Q6; brief 4.7; UXC7). Q5: the queue keeps supplement 4.1's item anatomy as built. Q6: refusals sit in a second tab of the queue region, 'Not done by POLISH (N)', with the count always shown. There is one card for each structural refusal, scientific-precondition refusal, curve not validated, and gap that will not be filled. Every card has the UXC7 shape: what was not done, interval or curve, reason, result (including whether the raw measurement stays visible), and export effect. Cards are not styled as errors. Selecting a card goes to its depth. | AC | NEW - owner AC, 18 Dec 2026. AMENDED by P21b: curves that were not validated are grouped, one card per reason. |
 
-*(Register ends at D106. See the Count section below for verified tallies. The
+## 24. Added 20 December 2026 (P22)
+
+| ID | Decision | Source | Status |
+|---|---|---|---|
+| D107 | Read-only release outputs (OD-27). The read-only export writes the review report (Markdown + JSON), built from the run the window shows with the session's decisions applied, and a copy of the session file. The report names files, not folders. QC images are PNG for now (PDF later), of the full well or of an interval the user chooses (P22b). The export review is a summary in the reserved strip and a full review in a third tab of the queue region. The describe report and command stay decision-free. | AC | NEW - owner AC, 20 Dec 2026. |
+
+*(Register ends at D107. See the Count section below for verified tallies. The
 "44 decisions" figure in the four-pass review was an estimate stated as a count
 and is wrong.)*
 
@@ -303,7 +309,7 @@ Verified by parsing this document, not estimated.
 
 | | Count |
 |---|---|
-| **Total register entries** | **106** (D1–D106, continuous, plus struck D20a) |
+| **Total register entries** | **107** (D1–D107, continuous, plus struck D20a) |
 | Decisions made during the project week | 82 |
 | Added by the internal four-pass review | 2 (D41, D42) |
 | Added by external review | 4 (D85–D88) |
@@ -314,7 +320,7 @@ Verified by parsing this document, not estimated.
 | Source | Count |
 |---|---|
 | DESIGN — Claude's proposals, unchallenged | 58 |
-| AC — project owner | 34 |
+| AC — project owner | 35 |
 | DAD — domain expert | 7 |
 | REVIEW — external review | 4 |
 | REPO — verified in code | 3 |
@@ -325,7 +331,7 @@ Verified by parsing this document, not estimated.
 |---|---|
 | — not flagged | 55 |
 | REVISE | 14 |
-| NEW | 24 |
+| NEW | 25 |
 | RESOLVED | 7 |
 | OPEN | 2 |
 | PARTIAL | 3 |
@@ -335,7 +341,7 @@ Verified by parsing this document, not estimated.
 
 Counts parsed from the table rows, not tallied by hand. All three CONFLICT rows
 from revision 1 are now RESOLVED, plus D8. D12 Part Two is RESOLVED (CLOSED 23 Sept).
-D13 and D67 are RESOLVED from the domain-expert follow-up (16 Sept). D89 is NEW. D90 is NEW. D91 is NEW. D92 is NEW. D93 is NEW. D94 is NEW. D95 is NEW. D96 is NEW. D97 is NEW. D98 is NEW. D99 is NEW. D100 is NEW. D101 is NEW. D102 is NEW. D103 is NEW. D104 is NEW. D105 is NEW. D106 is NEW.
+D13 and D67 are RESOLVED from the domain-expert follow-up (16 Sept). D89 is NEW. D90 is NEW. D91 is NEW. D92 is NEW. D93 is NEW. D94 is NEW. D95 is NEW. D96 is NEW. D97 is NEW. D98 is NEW. D99 is NEW. D100 is NEW. D101 is NEW. D102 is NEW. D103 is NEW. D104 is NEW. D105 is NEW. D106 is NEW. D107 is NEW.
 D20a is struck and excluded from these counts.
 
 ### Findings

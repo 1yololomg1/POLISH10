@@ -69,7 +69,7 @@ class Binding:
 
 
 # Approved 3 Dec 2026. Letter keys, digits, + − [ ] and ? act in the findings
-# list. Enter and Esc act in the action form. Ctrl+O, Ctrl+R and F1 act anywhere.
+# list. Enter and Esc act in the action form. Ctrl+O, Ctrl+R, Ctrl+E and F1 act anywhere.
 BINDINGS: tuple[Binding, ...] = (
     Binding(
         ("J", "↓"),
@@ -101,13 +101,14 @@ BINDINGS: tuple[Binding, ...] = (
     Binding(("Esc",), "action form", "Close without recording; clear its fields", None),
     Binding(("Ctrl+O",), "anywhere", "Open a LAS file", None),
     Binding(("Ctrl+R",), "anywhere", "Re-run with the recorded decisions", None),
+    Binding(("Ctrl+E",), "anywhere", "Show the export review", None),
 )
 
 
 def key_token(key: int, text: str, modifiers: QtCore.Qt.KeyboardModifier) -> str | None:
     """The binding token for one Qt key press, or None. D100.
 
-    Control is only Ctrl+O and Ctrl+R. A letter keeps its map token whether
+    Control is only Ctrl+O, Ctrl+R and Ctrl+E. A letter keeps its map token whether
     or not Shift is held. A key the map does not use returns None so the
     widget can take it.
     """
@@ -118,6 +119,8 @@ def key_token(key: int, text: str, modifiers: QtCore.Qt.KeyboardModifier) -> str
             return "Ctrl+O"
         if key == int(QtCore.Qt.Key.Key_R):
             return "Ctrl+R"
+        if key == int(QtCore.Qt.Key.Key_E):
+            return "Ctrl+E"
         return None
     if key == int(QtCore.Qt.Key.Key_F1):
         return "F1"
@@ -172,6 +175,8 @@ def sequence_for(token: str) -> QtGui.QKeySequence:
         return QtGui.QKeySequence("Ctrl+O")
     if token == "Ctrl+R":
         return QtGui.QKeySequence("Ctrl+R")
+    if token == "Ctrl+E":
+        return QtGui.QKeySequence("Ctrl+E")
     if len(token) == 1 and token.isalpha():
         return QtGui.QKeySequence(getattr(QtCore.Qt.Key, f"Key_{token}"))
     if len(token) == 1 and token.isdigit():

@@ -21,7 +21,7 @@ This document adds exactly two handles and nothing else:
 - **OD-nn** — an open decision listed in Part 1
 - **Pnn** — a Cursor prompt in Part 5
 
-Everything else keeps the handle its source document gave it: **Stage 0–10**, **D1–D106**, **F1–F19**, **UXC1–UXC10**, **DEP-UX-nn**, **C1–C7**. No "Phase" numbers appear here — milestones are named, not numbered, because the contracts document and the supplement each already have a different "Phase 0" (see OD-08).
+Everything else keeps the handle its source document gave it: **Stage 0–10**, **D1–D107**, **F1–F19**, **UXC1–UXC10**, **DEP-UX-nn**, **C1–C7**. No "Phase" numbers appear here — milestones are named, not numbered, because the contracts document and the supplement each already have a different "Phase 0" (see OD-08).
 
 Slots in prompts look like **⟦OD-nn: …⟧**. A prompt with an unfilled slot is not ready to send.
 
@@ -227,7 +227,7 @@ A second-opinion review of this plan agreed with the sequencing and architecture
 | **OD-24** | Obtain CWLS LAS 2.0 document | You | P08 (hardening), P29 | Get it before P29. D67 is now RESOLVED from the 16 Sept follow-up (accept irregular, no invented step) |
 | **OD-25** | Visual design — brief §10 Q1 decided by D104; Q2 and Q8 decided by D105; Q5 and Q6 decided by D106; Q3 still open | You / design session | P19, P20, P21, P27 | Q1 decided by D104. Q2 and Q8 decided by D105. Q5 and Q6 decided by D106. Q3 still open |
 | **OD-26** | Commit the four real-well fixtures? LFS? | You | P02, P07 | **DONE:** fixtures in Git LFS; FORCE 2020 wells clear (NLOD 2.0 / CC-BY-4.0); Volve wells' commercial use unresolved |
-| **OD-27** | What does a read-only release export? | You | P22 | Report + JSON + **QC images** (dad 4.5) + session file |
+| **OD-27** | What does a read-only release export? | You | P22 | **DECIDED by D107:** review report (Markdown + JSON) + session file; QC images in P22b |
 | **OD-28** | Which derivation equations are in v1? | Dad | P24 | — |
 
 **Read this before worrying about OD-19.** D16 looks like the biggest open item, and it is the biggest *commercial* one, but it doesn't block starting. Stages 0–4 and the read-only interface have to be built first under either answer (D24, D26, D27, and supplement Part E all agree). D16 only decides whether you release at the end of the read-only milestone or keep going to Stage 10 first. Everything up to P22 is the same either way.
@@ -376,7 +376,7 @@ These go to your dad. None blocks scaffolding; each blocks a specific piece. Whi
 - **OD-24** — obtain the CWLS LAS 2.0 document. D65, D66, D68 are only PARTIAL (corroborated by other implementations); D67 is fully unverified.
 - **OD-25** — visual design. Brief §10 **Q1** (coverage-track visual language) is decided by D104. **Q2** (curve selection) and **Q8** (density) are decided by D105. **Q5** and **Q6** are decided by D106. Still open: **Q3** two values at one depth. Q4 is answered by UXC3. Q7 is answered by UXC4.
 - **OD-26** — the four real-well fixtures in `tests/fixtures/` are **untracked** (8.8 MB, 5.9 MB, 3.1 MB, 12.2 MB). `git lfs` 3.6.1 is installed. Check each file's licence permits keeping it in a private repo, and note GitHub applies LFS storage and bandwidth quotas. KEOUGH lives in `Downloads`, not the repo.
-- **OD-27** — **Recommendation after dad's 4.5 ("no QC images"): a read-only export writes the describe report, its JSON, QC images, and the session file.** D17 says export writes two files. In a read-only release nothing is altered, so what's the "processed" file? Options: report + JSON manifest only; or a LAS carrying annotations and status curves with every value untouched.
+- **OD-27** — **DECIDED by D107 (20 Dec 2026):** the read-only export writes the review report (Markdown + JSON), built from the run the window shows with the session's decisions applied, and a copy of the session file. QC images are PNG for now (PDF later), of the full well or of an interval the user chooses (P22b). The describe report and command stay decision-free.
 
 ---
 
@@ -525,7 +525,7 @@ but was invented is the worst possible defect.
 
 ## Governing documents (in docs/governing/)
 - POLISH_pipeline_contracts.md — invariants C1–C7
-- POLISH_decision_register.md — decisions D1–D106, findings F1–F19
+- POLISH_decision_register.md — decisions D1–D107, findings F1–F19
 - POLISH_design_brief.md — interface intent
 - POLISH_UIUX_cohesion_supplement.md — UXC items (adopted: UXC1–UXC10, all ten)
 - POLISH_build_plan.md — open decisions OD-nn, prompts Pnn
@@ -2719,6 +2719,7 @@ UXC3, UXC4, UXC7; supplement §4.1–§4.3.
    summary built from P14's impact_summary, with direct recovery actions
    (re-run stage / go to items). Copy example from UXC3.
    Rail, items and impact summary built with P14 (3 Dec 2026). The depth view is marked from P15 (4 Dec 2026). The export readiness summary is P22.
+   Built with P22 (20 Dec 2026): the reserved strip shows review completed and export permitted as two facts.
 
 7. Decisions go through P13–P15 only. The UI keeps no decision state of its own.
 
@@ -2729,6 +2730,7 @@ UI on the LFP fixture — one batch, exact count computed from golden facts, exc
 work, one record, no per-curve dialogs; Scenario 3 end to end — changing a unit
 decision shows STALE in all three places and blocks export in the readiness summary.
 The export readiness part of Scenario 3 is P22.
+Built with P22 (20 Dec 2026).
 Refusals panel renders a scientific-precondition refusal (synthetic) with all UXC7
 fields.
 Report in the standard format, with screenshots to docs/review/P21/.
@@ -2736,7 +2738,7 @@ Report in the standard format, with screenshots to docs/review/P21/.
 
 ### P22 — Export readiness review (read-only milestone)
 
-**Needs:** P21. OD-27.
+**Needs:** P21. OD-27 decided by D107.
 
 ````text
 POLISH rebuild — P22: Export readiness review and read-only export.
@@ -2745,30 +2747,33 @@ Implements: brief §7.5; D17, D19, D79, D83, D86, D14; UXC10; supplement Part F
 scenario 6.
 
 1. Export review region (reserved in P18). Shows, separately: selected export profile
-   (only those valid at this milestone: ⟦OD-27⟧); source file identity and SHA-256;
+   (only those valid at this milestone: D107, read-only review: report and session
+   file); source file identity and SHA-256;
    active dataset (source only at this milestone); transformation summary ("None —
    no values have been altered"); outstanding reviewable dispositions; deferred items
    with their reasons; non-overridable blockers; stale dependencies; the list of
    artifacts that will be written.
+   Built with P22 (20 Dec 2026).
 
 2. The confirm control is enabled only when export_permission (P05) says so. The
-   reasons list is shown verbatim when it doesn't. There is no other path to export.
+   reasons stay on the tooltips (D100), because they name finding ids. There is no
+   other path to export.
    Wording from UXC2: "Export is blocked until this is corrected" — never "force".
+   Built with P22 (20 Dec 2026).
 
 3. Writing (deliberate, D83): a save dialog with a suggested name; the input path and
    any path that would overwrite the input are rejected (D19); a final summary step
    states exactly what will be written; then write. Output at this milestone:
-   ⟦OD-27 — recommended: "the describe report (HTML + JSON), the session file, and
-   QC images"⟧.
+   D107: the review report (Markdown + JSON), built from the run the window shows
+   with the session's decisions applied, and a copy of the session file.
+   Built with P22 (20 Dec 2026).
 
 3a. QC images (domain expert, 14 Sept — the thing other tools don't give him): PNG
-   (and ⟦PDF?⟧) of the coverage track and the current log tracks over ⟦full well /
-   chosen interval⟧, rendered from polish/render only, with file name, input SHA-256,
-   POLISH version, date and legend printed on the image. They must remain legible in
-   greyscale (test as in P19).
+   for now (PDF later); full well or a chosen interval (D107); built in P22b.
    The original file is never opened for writing (D17).
 
 4. "Review completed" and "export permitted" are displayed as two different facts.
+   Built with P22 (20 Dec 2026).
 
 Tests: Scenario 6 — one stale decision + one accepted ambiguity + one structural
 failure → accepted ambiguity shown as recorded and permitted; stale item shown with
@@ -2778,6 +2783,12 @@ force control exists (search the UI tree for any action whose text matches
 the output path cannot equal the input.
 Report in the standard format.
 ````
+
+### P22b — QC images
+
+**Needs:** P22.
+
+3a. PNG for now (PDF later); full well or a chosen interval (D107); built in P22b.
 
 **End of the read-only milestone.** This is where OD-19 (D16) gets answered for real: release here, or continue.
 
@@ -3174,9 +3185,9 @@ Implements: D14, D1 (PyInstaller constraints), supplement Part F scenarios 1–6
 
 # APPENDIX B — Keyboard map (approved 3 Dec 2026, built in P18b)
 
-Single keys (letters, digits, + − [ ] ?) act only while focus is in the findings list. After a load, after a record, and after Esc, the list takes focus. Enter and Esc act in the action form. Ctrl+O, Ctrl+R and F1 act anywhere in the window.
+Single keys (letters, digits, + − [ ] ?) act only while focus is in the findings list. After a load, after a record, and after Esc, the list takes focus. Enter and Esc act in the action form. Ctrl+O, Ctrl+R, Ctrl+E and F1 act anywhere in the window.
 
-1–9, X and D select their action and put the cursor in the reason box. M puts it in the family box. Enter in the form records; Esc closes it without recording. A records at once. It needs no reason, and recording again supersedes it, so it is reversible (D83). [ and ] select a stage, and that stage's first finding is selected. Ctrl+O opens a file, Ctrl+R re-runs, and F1 shows the keymap as well as ?.
+1–9, X and D select their action and put the cursor in the reason box. M puts it in the family box. Enter in the form records; Esc closes it without recording. A records at once. It needs no reason, and recording again supersedes it, so it is reversible (D83). [ and ] select a stage, and that stage's first finding is selected. Ctrl+O opens a file, Ctrl+R re-runs, Ctrl+E shows the export review, and F1 shows the keymap as well as ?.
 
 A key whose action is not offered, or not built yet, says why in the status bar. A letter typed in a text field types the letter and triggers nothing. Z, + and − are presentation only (UXC5).
 
@@ -3201,6 +3212,7 @@ A key whose action is not offered, or not built yet, says why in the status bar.
 | Esc | action form | Close without recording; clear its fields | P18b |
 | Ctrl+O | anywhere | Open a LAS file | P18b |
 | Ctrl+R | anywhere | Re-run with the recorded decisions | P18b |
+| Ctrl+E | anywhere | Show the export review | P22 |
 
 ---
 

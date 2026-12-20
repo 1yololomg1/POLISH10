@@ -2,7 +2,7 @@
 
 The shell runs Stages 0-4. Decisions go through polish.decisions. The coverage
 strip, the log tracks, batch review, staleness, and the refusals tab are built.
-Export review is not built yet (P22). Keys come from polish_ui.keymap.
+Export review is the reserved strip and a third tab of the queue region. Keys come from polish_ui.keymap.
 """
 
 import os

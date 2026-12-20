@@ -54,6 +54,7 @@ class Shot:
     finding: str
     keys: tuple[str, ...] = ()
     tab: str = "findings"
+    prepare: str = ""
 
 
 def _refuse_offscreen() -> str | None:
@@ -91,21 +92,39 @@ def _parse(argv: list[str]) -> tuple[str, Path, tuple[Shot, ...]]:
         nargs=2,
         action="append",
         metavar=("NAME", "TAB"),
-        help="Queue tab for NAME: findings or refusals. The default is findings.",
+        help="Queue tab for NAME: findings, refusals, or export. The default is findings.",
+    )
+    parser.add_argument(
+        "--prepare",
+        nargs=2,
+        action="append",
+        metavar=("NAME", "MODE"),
+        help="Prepare NAME before the grab: scenario6, permitted, or confirm.",
     )
     parser.add_argument("--dir", default=None, help="Folder for the PNG files. The default is docs/review/progress.")
     args = parser.parse_args(argv)
     keys_for = {name: tuple(keys.split()) for name, keys in (args.keys or [])}
     tabs_for = {name: tab for name, tab in (args.tab or [])}
+    prepare_for = {name: mode for name, mode in (args.prepare or [])}
     known = {name for name, _path, _finding in args.shot}
-    unknown = sorted((set(keys_for) | set(tabs_for)) - known)
+    unknown = sorted((set(keys_for) | set(tabs_for) | set(prepare_for)) - known)
     if unknown:
         raise RuntimeError(f"A shot option names {', '.join(unknown)}, which has no --shot.")
-    bad_tabs = sorted(name for name, tab in tabs_for.items() if tab not in {"findings", "refusals"})
+    bad_tabs = sorted(name for name, tab in tabs_for.items() if tab not in {"findings", "refusals", "export"})
     if bad_tabs:
-        raise RuntimeError(f"The tab for {', '.join(bad_tabs)} must be findings or refusals.")
+        raise RuntimeError(f"The tab for {', '.join(bad_tabs)} must be findings, refusals, or export.")
+    bad_prepare = sorted(name for name, mode in prepare_for.items() if mode not in {"scenario6", "permitted", "confirm"})
+    if bad_prepare:
+        raise RuntimeError(f"The prepare mode for {', '.join(bad_prepare)} must be scenario6, permitted, or confirm.")
     shots = tuple(
-        Shot(name, Path(path), finding, keys_for.get(name, ()), tabs_for.get(name, "findings"))
+        Shot(
+            name,
+            Path(path),
+            finding,
+            keys_for.get(name, ()),
+            tabs_for.get(name, "findings"),
+            prepare_for.get(name, ""),
+        )
         for name, path, finding in args.shot
     )
     folder = _OUTPUT if args.dir is None else Path(args.dir)
@@ -171,6 +190,8 @@ def grab(prompt: str, shots: tuple[Shot, ...], output_dir: Path = _OUTPUT) -> No
             application.processEvents()
             window.open_path(copy)
             application.processEvents()
+            if shot.prepare:
+                _prepare_shot(window, application, shot.prepare)
             if shot.finding != "-":
                 chosen = _select_match(window.queue.findings_shown(), shot.finding)
                 if chosen is None:
@@ -187,12 +208,22 @@ def grab(prompt: str, shots: tuple[Shot, ...], output_dir: Path = _OUTPUT) -> No
                 if window.refusals.list.count() and window.refusals.list.currentRow() < 0:
                     window.refusals.list.setCurrentRow(0)
                     application.processEvents()
-            pixmap = window.grab()
+            if shot.tab == "export":
+                window.tabs.setCurrentWidget(window.export_panel)
+                application.processEvents()
+            window.statusBar().clearMessage()
+            application.processEvents()
+            dialog = None
+            if shot.prepare == "confirm":
+                dialog = _show_confirm(window, application)
+            pixmap = dialog.grab() if dialog is not None else window.grab()
             if pixmap.isNull() or pixmap.width() < 1:
                 raise RuntimeError(f"{shot.name}: the window grab is empty.")
             destination = output_dir / f"{prompt}_{shot.name}.png"
             if not pixmap.save(str(destination), "PNG"):
                 raise RuntimeError(f"{shot.name}: the grab was not written to {destination}.")
+            if dialog is not None:
+                dialog.close()
             window.close()
             application.processEvents()
         finally:
@@ -229,6 +260,102 @@ def _qt_key(token: str):
     if len(token) == 1 and token.isdigit():
         return getattr(QtCore.Qt.Key, f"Key_{token}"), no
     raise RuntimeError(f"Unknown key {token!r}.")
+
+
+def _record_null(window: object) -> None:
+    """Record the first NULL option the open well lists."""
+
+    from polish.model.states import UserAction
+
+    findings = [item for item in window.queue.findings_shown() if item.check == "null_undeclared"]
+    if len(findings) != 1:
+        raise RuntimeError("The well does not show exactly one NULL question.")
+    if not window.queue.select_finding(findings[0].id):
+        raise RuntimeError("The NULL question could not be selected.")
+    labels = window.queue.option_labels()
+    if not labels:
+        raise RuntimeError("The NULL question lists no option.")
+    index = window.queue.action_box.findData(UserAction.CHOOSE_OPTION)
+    window.queue.action_box.setCurrentIndex(index)
+    if not window.queue.select_option(labels[0]):
+        raise RuntimeError("The NULL option could not be chosen.")
+    window.queue.reason_edit.setText("the file uses that null")
+    window.queue.record_button.click()
+    if window.queue.message.text():
+        raise RuntimeError(window.queue.message.text())
+
+
+def _dispose_open(window: object) -> None:
+    """Give every open item a disposition. Does not re-run."""
+
+    from polish.model.states import UserAction, permitted_actions
+
+    for _ in range(24):
+        open_items = []
+        for finding in window.queue.findings_shown():
+            if not permitted_actions(finding.block_type):
+                continue
+            if not window.queue.select_finding(finding.id):
+                continue
+            item = window.queue.tree.currentItem()
+            if item is not None and "[Open]" in item.text(0):
+                open_items.append(finding)
+        if not open_items:
+            return
+        finding = open_items[0]
+        window.queue.select_finding(finding.id)
+        actions = window.queue.offered_actions()
+        if "ACKNOWLEDGE" in actions:
+            window.queue.action_box.setCurrentIndex(window.queue.action_box.findData(UserAction.ACKNOWLEDGE))
+            window.queue.record_button.click()
+        elif "CHOOSE_OPTION" in actions and window.queue.option_labels():
+            window.queue.action_box.setCurrentIndex(window.queue.action_box.findData(UserAction.CHOOSE_OPTION))
+            window.queue.select_option(window.queue.option_labels()[0])
+            window.queue.reason_edit.setText("this well uses that option")
+            window.queue.record_button.click()
+        elif "DEFER" in actions:
+            window.queue.action_box.setCurrentIndex(window.queue.action_box.findData(UserAction.DEFER))
+            window.queue.reason_edit.setText("later")
+            window.queue.record_button.click()
+        else:
+            raise RuntimeError(f"No disposition for {finding.check}.")
+        if window.queue.message.text():
+            raise RuntimeError(window.queue.message.text())
+    raise RuntimeError("Open findings remained after disposing them.")
+
+
+def _prepare_shot(window: object, application: object, mode: str) -> None:
+    """Record the decisions a P22 shot needs. D107."""
+
+    if mode == "scenario6":
+        _record_null(window)
+        application.processEvents()
+        return
+    _dispose_open(window)
+    window.rerun()
+    application.processEvents()
+
+
+def _show_confirm(window: object, application: object):
+    """Show the write confirmation with file names only. D83."""
+
+    from PySide6 import QtWidgets
+
+    names = window._planned_names()
+    box = QtWidgets.QMessageBox(window)
+    box.setWindowTitle("Write review files")
+    from polish_ui import wording
+
+    box.setText(wording.confirm_write(names, ()))
+    write = box.addButton(wording.WRITE_BUTTON, QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+    cancel = box.addButton(wording.CANCEL_BUTTON, QtWidgets.QMessageBox.ButtonRole.RejectRole)
+    box.setDefaultButton(cancel)
+    box.show()
+    application.processEvents()
+    unused = write
+    if unused is None:
+        raise RuntimeError("The confirmation has no Write button.")
+    return box
 
 
 def _press_keys(window: object, application: object, keys: tuple[str, ...]) -> None:

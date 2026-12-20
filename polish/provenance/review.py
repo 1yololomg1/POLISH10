@@ -223,6 +223,19 @@ def build_review(
     return ReviewReport(document)
 
 
+def planned_review_files(
+    report_path: Path | str,
+    session_file: Path | str | None,
+) -> tuple[Path, ...]:
+    """The Markdown, JSON, and session-copy paths ``write_review`` would write. D19, D95."""
+
+    markdown_path = _markdown_path(Path(report_path))
+    files = [markdown_path, markdown_path.with_suffix(".json")]
+    if session_file is not None:
+        files.append(markdown_path.with_name(markdown_path.stem + ".session.json"))
+    return tuple(files)
+
+
 def write_review(
     report: ReviewReport,
     source: Path | str,

@@ -3,14 +3,13 @@
 Regions, each with its space reserved from the start: stage rail; depth-axis
 and curve results; the coverage strip, then a fixed depth column, then the
 log tracks; hover readout; findings queue; the detail and record pane; export
-review (reserved, empty). The strip is 200 px wide and shares the tracks'
+review. The strip is 200 px wide and shares the tracks'
 height, so the tracks gain the height the old coverage band used. Depth
 values and the "Depth (unit)" label are in the depth column, which stays put
 while the track area scrolls sideways inside itself. No track draws depth
 values. Value numbers and an empty or hidden track's sentence stay inside
 that track. Showing or hiding the queue does not change the geometry of the depth
-view. Filling the export review later does not either: it has a fixed size
-and a one-line note until it is built.
+view. Filling the export review does not either: it has a fixed size.
 
 Opening a file runs Stages 0-4 and alters nothing (C6). Track selection,
 zoom, pan, the selected-sample line, panel visibility, and the coverage
@@ -35,15 +34,18 @@ import numpy
 import pyqtgraph
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from polish.decisions import Session
+from polish.decisions import Session, session_path
 from polish.model.states import BlockType, CurveRole, IssueDisposition, SampleStatus, StageStatus, UserAction
 from polish.model.words import words
+from polish.provenance.describe import OutputRefused
+from polish.provenance.review import ReviewWriteFailed, build_review, planned_review_files, write_review
 from polish.render import hit_test
 from polish.tables.loader import load_shipped_tables
 from polish_ui import wording
 from polish_ui.arrangement import SLOTS, slot_for
 from polish_ui.coverage import CoverageStrip
 from polish_ui.curve_colours import curve_colour
+from polish_ui.export_review_panel import ExportReviewPanel
 from polish_ui.keymap import BINDINGS, overlay_text, sequence_for
 from polish_ui.loading import (
     LoadResult,
@@ -56,6 +58,7 @@ from polish_ui.loading import (
     record_decision,
     review_acknowledgement,
     review_prefix_strip,
+    review_state,
     stamp_load,
 )
 from polish_ui.queue_panel import QueuePanel, usable_actions
@@ -595,20 +598,6 @@ _NO_TRACKS = "No tracks: the depth axis did not pass."
 _LOAD_REASON = "A file is still being read."
 
 
-def _reserved(text: str, height: int) -> QtWidgets.QWidget:
-    """A fixed region. The note is the only contents until that region is built. P18.1."""
-
-    region = QtWidgets.QWidget()
-    region.setFixedHeight(height)
-    layout = QtWidgets.QVBoxLayout(region)
-    layout.setContentsMargins(0, 0, 0, 0)
-    layout.setSpacing(0)
-    label = QtWidgets.QLabel(text)
-    label.setFrameShape(QtWidgets.QFrame.Shape.StyledPanel)
-    layout.addWidget(label)
-    return region
-
-
 def _log_paper_text(label: QtWidgets.QLabel, *, fill: bool) -> None:
     """Black text on a label that sits on the white tracks. D103.
 
@@ -770,7 +759,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.readout = QtWidgets.QLabel(_READOUT_DEFAULT)
         self.readout.setFixedHeight(40)
         self.readout.setFrameShape(QtWidgets.QFrame.Shape.StyledPanel)
-        self.export_review = _reserved("Export review: Not built yet (P22).", EXPORT_HEIGHT)
+        self.export_review = self._export_strip()
         self.detail_record = RecordPane()
 
         self.queue = QueuePanel()
@@ -785,8 +774,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self.refusals.finding_selected.connect(self._refusal_chosen)
         self.tabs = QtWidgets.QTabWidget()
         self.tabs.setDocumentMode(True)
+        self.export_panel = ExportReviewPanel()
+        self.export_panel.write_requested.connect(self._write_review)
+        self.export_panel.rerun_requested.connect(self.rerun)
+        self.export_panel.go_to_items_requested.connect(self._go_to_review_items)
         self.tabs.addTab(self.queue, "Findings (0)")
         self.tabs.addTab(self.refusals, f"{words(IssueDisposition.DECLINED_BY_POLISH)} (0)")
+        self.tabs.addTab(self.export_panel, "Export review")
         self.queue.items_changed.connect(self._retitle_tabs)
         self.refusals.count_changed.connect(self._retitle_tabs)
         self.queue_region = QtWidgets.QWidget()
@@ -841,6 +835,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._keymap_overlay.hide()
         self._install_keymap()
         self._show_rail({number: StageStatus.NOT_RUN for number, _name in STAGES})
+        self._show_review_none()
 
     # ----- presentation only (UXC5) -----
 
@@ -993,6 +988,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.refusals.set_cards((), {}, announce=False)
         self.tabs.setCurrentIndex(0)
         self.queue.set_form_enabled(False, _LOAD_REASON)
+        self._show_review_none()
 
     def show_result(self, result: LoadResult) -> None:
         """Fill every region from one load. No state is carried over from the previous file."""
@@ -1037,6 +1033,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._paint_view()
         self.queue.tree.setFocus()
         self.statusBar().clearMessage()
+        self._refresh_review()
 
     def _statuses(self, result: LoadResult) -> dict[int, StageStatus]:
         statuses = {number: StageStatus.NOT_RUN for number, _name in STAGES}
@@ -1738,6 +1735,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.statusBar().showMessage(saved)
         if problem is not None:
             self.queue.show_message(problem)
+        self._refresh_review()
         self.queue.tree.setFocus()
 
     def _show_freshness(self) -> str | None:
@@ -1849,6 +1847,9 @@ class MainWindow(QtWidgets.QMainWindow):
     def _run_binding(self, binding: object, token: str) -> None:
         if token == "Ctrl+R":
             self.rerun()
+            return
+        if token == "Ctrl+E":
+            self._show_export_review()
             return
         if token == "Ctrl+O":
             self._choose_file()
@@ -1999,7 +2000,176 @@ class MainWindow(QtWidgets.QMainWindow):
             self.statusBar().showMessage(saved)
         if problem is not None:
             self.queue.show_message(problem)
+        self._refresh_review()
         self.queue.tree.setFocus()
+
+    def _export_strip(self) -> QtWidgets.QWidget:
+        """The reserved export strip: two facts and the review button. UXC10, P18.1."""
+
+        region = QtWidgets.QWidget()
+        region.setFixedHeight(EXPORT_HEIGHT)
+        layout = QtWidgets.QVBoxLayout(region)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        self.review_fact = QtWidgets.QLabel(wording.REVIEW_NONE)
+        self.review_fact.setWordWrap(True)
+        self.review_fact.setFrameShape(QtWidgets.QFrame.Shape.StyledPanel)
+        self.export_fact = QtWidgets.QLabel("")
+        self.export_fact.setWordWrap(True)
+        self.export_review_button = QtWidgets.QPushButton(wording.EXPORT_REVIEW_BUTTON)
+        self.export_review_button.clicked.connect(self._show_export_review)
+        layout.addWidget(self.review_fact)
+        layout.addWidget(self.export_fact)
+        layout.addWidget(self.export_review_button)
+        return region
+
+    def _review_session(self) -> Session | None:
+        """The session a decision would be recorded against. D47."""
+
+        if self._saved is not None:
+            return self._saved
+        if self._result is None or self._result.run is None:
+            return None
+        return self._result.run.session_load.session
+
+    def _suggested_review_path(self) -> Path | None:
+        if self._result is None:
+            return None
+        source = Path(self._result.path)
+        return source.with_name(source.stem + ".polish-review.md")
+
+    def _planned_names(self) -> tuple[str, ...]:
+        suggested = self._suggested_review_path()
+        if suggested is None or self._result is None:
+            return ()
+        stored = session_path(Path(self._result.path))
+        session_file = stored if stored.is_file() else None
+        return tuple(path.name for path in planned_review_files(suggested, session_file))
+
+    def _show_review_none(self) -> None:
+        """No run: nothing to review, and Write stays disabled. UXC10."""
+
+        if not hasattr(self, "review_fact"):
+            return
+        self.review_fact.setText(wording.REVIEW_NONE)
+        self.export_fact.setText("")
+        self.export_fact.hide()
+        messages: tuple[str, ...] = ()
+        if self._result is not None and self._result.unclassified is not None and self._result.partial is not None:
+            messages = tuple(item.message for item in self._result.partial.findings)
+        self.export_panel.show_none(messages)
+        self.export_panel.write_button.setEnabled(False)
+
+    def _refresh_review(self) -> None:
+        """Refresh the strip and the tab from the run and the session a decision would use. UXC10, D102."""
+
+        if self._loading or self._result is None or self._result.run is None or self._stamp is None:
+            self._show_review_none()
+            return
+        session = self._review_session()
+        if session is None:
+            self._show_review_none()
+            return
+        state = review_state(self._stamp, session)
+        waiting = len(state.waiting)
+        self.review_fact.setText(wording.REVIEW_DONE if waiting == 0 else wording.review_open(waiting))
+        reasons = 1 if state.unchecked else len(state.permission.reasons)
+        if state.permission.allowed:
+            self.export_fact.setText(wording.EXPORT_PERMITTED)
+        else:
+            self.export_fact.setText(wording.export_blocked(reasons))
+        self.export_fact.show()
+        write_enabled = state.permission.allowed and not self._loading
+        self.export_panel.show_review(
+            self._result.run,
+            session,
+            state,
+            self._planned_names(),
+            write_enabled=write_enabled,
+        )
+
+    def _show_export_review(self) -> None:
+        """Show the Export review tab. D100, UXC10."""
+
+        self.tabs.setCurrentWidget(self.export_panel)
+
+    def _go_to_review_items(self) -> None:
+        """The existing go-to-items action, from the export review. UXC3."""
+
+        self.tabs.setCurrentWidget(self.queue)
+        self.queue.go_to_first_marked()
+
+    def _write_review(self) -> None:
+        """Save dialog, refuse protected names, confirm, then write. D83, D19, D17."""
+
+        if self._loading or self._result is None or self._result.run is None:
+            return
+        session = self._review_session()
+        if session is None or self._stamp is None:
+            return
+        state = review_state(self._stamp, session)
+        if not state.permission.allowed:
+            return
+        suggested = self._suggested_review_path()
+        if suggested is None:
+            return
+        chosen, _filter = QtWidgets.QFileDialog.getSaveFileName(
+            self,
+            wording.WRITE_REVIEW,
+            str(suggested),
+            "Markdown (*.md)",
+            options=QtWidgets.QFileDialog.Option.DontConfirmOverwrite,
+        )
+        if not chosen:
+            return
+        source = Path(self._result.path)
+        stored = session_path(source)
+        session_file = stored if stored.is_file() else None
+        targets = planned_review_files(chosen, session_file)
+        input_path = source.resolve()
+        live = stored.resolve()
+        named = Path(chosen).resolve()
+        for candidate in (named, *(path.resolve() for path in targets)):
+            if candidate == input_path:
+                self.statusBar().showMessage(wording.WRITE_IS_INPUT)
+                return
+            if candidate == live:
+                self.statusBar().showMessage(wording.WRITE_IS_SESSION)
+                return
+        replacing = tuple(path.name for path in targets if path.exists())
+        names = tuple(path.name for path in targets)
+        if not self._confirm_review_write(names, replacing):
+            return
+        report = build_review(
+            self._result.run,
+            session,
+            state.records,
+            local_tables_directory=self._tables,
+        )
+        try:
+            written = write_review(report, source, session_file, chosen, overwrite=True)
+        except OutputRefused as exc:
+            self.statusBar().showMessage(str(exc))
+            return
+        except ReviewWriteFailed as exc:
+            self.statusBar().showMessage(wording.write_failed(tuple(path.name for path in exc.replaced)))
+            return
+        except OSError:
+            self.statusBar().showMessage(wording.write_failed(()))
+            return
+        self.statusBar().showMessage(wording.files_written(tuple(path.name for path in written)))
+
+    def _confirm_review_write(self, names: tuple[str, ...], replacing: tuple[str, ...]) -> bool:
+        """Final confirmation. Cancel is the default. D83."""
+
+        box = QtWidgets.QMessageBox(self)
+        box.setWindowTitle(wording.CONFIRM_WRITE_TITLE)
+        box.setText(wording.confirm_write(names, replacing))
+        write = box.addButton(wording.WRITE_BUTTON, QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+        cancel = box.addButton(wording.CANCEL_BUTTON, QtWidgets.QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(cancel)
+        box.exec()
+        return box.clickedButton() is write
 
     def _paint_view(self) -> None:
         """Mark the depth summary, curve columns and tracks from the last freshness check. D103, UXC3."""
@@ -2146,6 +2316,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tabs.setTabText(0, f"Findings ({findings})")
         declined = words(IssueDisposition.DECLINED_BY_POLISH)
         self.tabs.setTabText(1, f"{declined} ({self.refusals.count()})")
+        self.tabs.setTabText(2, "Export review")
 
     def _finding_chosen(self, _current: object, _previous: object) -> None:
         """Selecting a finding goes to its subject. Nothing is recorded. UXC5."""

@@ -1007,6 +1007,7 @@ def _press(widget: QtWidgets.QWidget, token: str) -> None:
         "]": QtCore.Qt.Key.Key_BracketRight,
         "Ctrl+O": QtCore.Qt.Key.Key_O,
         "Ctrl+R": QtCore.Qt.Key.Key_R,
+        "Ctrl+E": QtCore.Qt.Key.Key_E,
     }
     modifiers = QtCore.Qt.KeyboardModifier.ControlModifier if token.startswith("Ctrl+") else no
     if token in named:
@@ -1182,6 +1183,8 @@ def test_every_binding_acts_or_explains(window, tmp_path: Path, monkeypatch: pyt
     payload = json.loads(session_path(path).read_text(encoding="utf-8"))
     assert len(payload["decisions"]) == before + 1
     press("Ctrl+R")
+    press("Ctrl+E")
+    assert window.tabs.currentWidget() is window.export_panel
     covered = [item for item in BINDINGS if any(key in pressed or (key == "Esc" and "Esc" in pressed) for key in item.keys)]
     assert len(covered) == len(BINDINGS) - 1  # Esc is pressed in the form, not as a list token above
     assert any(item.acts_in == "action form" and "Esc" in item.keys for item in BINDINGS)

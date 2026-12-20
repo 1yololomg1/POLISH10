@@ -8,7 +8,8 @@ UXC4). No batch applies to another well.
 
 Staleness is read here and nowhere else in the interface (D102, UXC3).
 ``stamp_load`` stamps a finished run. ``out_of_date`` compares that stamp
-with the saved session. Neither one runs a stage.
+with the saved session. ``review_state`` is the export review's only
+freshness read. None of them runs a stage.
 """
 
 from __future__ import annotations
@@ -25,18 +26,27 @@ from polish.decisions import (
     choose_changed_file,
     save_session,
 )
+from polish.decisions.apply import current_decisions
 from polish.decisions.batch import BatchProposal, commit_batch, propose_acknowledgement, propose_prefix_strip
 from polish.model.dataset import Curve
 from polish.deps import StampedRun, freshness, impact_summary, stale_stage_numbers, stamp_run
-from polish.model.findings import FindingRecord
-from polish.model.states import UserAction
+from polish.model.findings import FindingRecord, project_for_export
+from polish.model.states import (
+    DependencyRecord,
+    ExportPermission,
+    UserAction,
+    export_permission,
+    permitted_actions,
+)
 from polish.pipeline.run import ProgressHook, WellRun, run_well, stage_lines
+from polish.provenance.review import export_records, review_permission
 from polish.stages.s00_ingest import IngestResult, UnclassifiedIngest
 
 __all__ = [
     "LoadResult",
     "OutOfDate",
     "RecordedDecision",
+    "ReviewState",
     "SessionNotWritten",
     "finished_stage_lines",
     "load_well",
@@ -45,6 +55,7 @@ __all__ = [
     "record_decision",
     "review_acknowledgement",
     "review_prefix_strip",
+    "review_state",
     "stamp_load",
 ]
 
@@ -311,6 +322,80 @@ def out_of_date(stamped: StampedRun, session: Session, recorded_ids: tuple[str, 
         tuple(related),
         altered,
         blocked,
+    )
+
+
+@dataclass(frozen=True)
+class ReviewState:
+    """Export permission, waiting items, and the findings and records that block. D79, D80, D102, UXC10.
+
+    ``waiting`` are findings with permitted actions and no decision in force.
+    Each blocking pair is one finding or one record that
+    ``export_permission`` refuses on its own, with that call's reason.
+    ``unchecked`` is true when the freshness check raised.
+    """
+
+    permission: ExportPermission
+    records: tuple[DependencyRecord, ...]
+    waiting: tuple[FindingRecord, ...]
+    blocking_findings: tuple[tuple[FindingRecord, str], ...]
+    blocking_records: tuple[tuple[DependencyRecord, str], ...]
+    unchecked: bool
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.permission, ExportPermission):
+            raise TypeError("permission must be an ExportPermission.")
+        if type(self.records) is not tuple or any(not isinstance(item, DependencyRecord) for item in self.records):
+            raise TypeError("records must be a tuple of DependencyRecord.")
+        if type(self.waiting) is not tuple or any(not isinstance(item, FindingRecord) for item in self.waiting):
+            raise TypeError("waiting must be a tuple of FindingRecord.")
+        if type(self.unchecked) is not bool:
+            raise TypeError("unchecked must be a bool.")
+
+
+def review_state(stamped: StampedRun, session: Session) -> ReviewState:
+    """Read export readiness for the session a decision would be recorded against. D79, D80, D102, UXC10.
+
+    Calls ``export_records`` and ``review_permission``. Each blocking finding
+    and record is found by calling ``export_permission`` on that one alone.
+    If the freshness check raises, export is blocked and ``unchecked`` is true.
+    This does not run a stage.
+    """
+
+    if not isinstance(stamped, StampedRun):
+        raise TypeError("stamped must be a StampedRun.")
+    if not isinstance(session, Session):
+        raise TypeError("session must be a Session.")
+    current = current_decisions(session.decisions, session.held_ids)
+    waiting = tuple(
+        item
+        for item in session.findings
+        if permitted_actions(item.block_type) and current.get(item.id) is None
+    )
+    try:
+        records = export_records(stamped, session)
+        permission = review_permission(session, records)
+    except (TypeError, ValueError):
+        blocked = ExportPermission(False, ("The freshness check could not be completed.",))
+        return ReviewState(blocked, (), waiting, (), (), True)
+    blocking_findings: list[tuple[FindingRecord, str]] = []
+    for finding in session.findings:
+        projected = project_for_export(finding, current.get(finding.id))
+        alone = export_permission((projected,), ())
+        if not alone.allowed and alone.reasons:
+            blocking_findings.append((finding, alone.reasons[0]))
+    blocking_records: list[tuple[DependencyRecord, str]] = []
+    for record in records:
+        alone = export_permission((), (record,))
+        if not alone.allowed and alone.reasons:
+            blocking_records.append((record, alone.reasons[0]))
+    return ReviewState(
+        permission,
+        records,
+        waiting,
+        tuple(blocking_findings),
+        tuple(blocking_records),
+        False,
     )
 
 

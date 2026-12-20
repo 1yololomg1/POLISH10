@@ -398,3 +398,78 @@ def trace_step_codes(table: str, entry: str, rule: str, applied: bool) -> str:
 
     state = "applied" if applied else "not applied"
     return f"{table}, {entry}, {rule}, {state}"
+
+
+# Export review. D79, D83, D100, UXC10. Counts of one use "has" and "reason".
+REVIEW_NONE = "Nothing to review yet."
+REVIEW_DONE = "Review completed: every item has a disposition."
+EXPORT_PERMITTED = "Export permitted."
+EXPORT_PROFILE_READ_ONLY = "Read-only review: report and session file. No data values are written."
+ACTIVE_DATASET_SOURCE = "The source file. No derived dataset exists yet."
+NO_TRANSFORMATIONS = "None - no values have been altered."
+STALE_ANSWER = "Recorded under older rules. Record it again."
+REVIEW_UNCHECKED = "Export could not be checked."
+WRITE_REVIEW = "Write review files..."
+EXPORT_REVIEW_BUTTON = "Export review (Ctrl+E)"
+RERUN_RECOVERY = "Re-run (Ctrl+R)"
+GO_TO_ITEMS = "Go to items"
+WRITE_BUTTON = "Write"
+CANCEL_BUTTON = "Cancel"
+INPUT_NOT_WRITTEN = "The input file is not opened for writing."
+WRITE_IS_INPUT = "That name would write the input file. Choose another name."
+WRITE_IS_SESSION = "That name would write the live session file. Choose another name."
+HEADING_PROFILE = "Export profile"
+HEADING_SOURCE = "Source"
+HEADING_DATASET = "Active dataset"
+HEADING_CHANGES = "Changes to values"
+HEADING_WAITING = "Waiting for a disposition"
+HEADING_DEFERRED = "Deferred"
+HEADING_CANNOT = "Cannot be overridden"
+HEADING_OUT_OF_DATE = "Out of date"
+HEADING_FILES = "Files that will be written"
+NOTHING_WAITING = "No item is waiting for a disposition."
+NOTHING_DEFERRED = "No item is deferred."
+NOTHING_CANNOT = "No finding cannot be overridden."
+NOTHING_OUT_OF_DATE = "Nothing is out of date."
+CONFIRM_WRITE_TITLE = "Write review files"
+
+
+def review_open(count: int) -> str:
+    """The strip sentence when items still have no disposition. UXC10, D100."""
+
+    if count == 1:
+        return "Review not completed: 1 item has no disposition."
+    return f"Review not completed: {count} items have no disposition."
+
+
+def export_blocked(count: int) -> str:
+    """The strip sentence when export is blocked. UXC2, UXC10, D100."""
+
+    if count == 1:
+        return "Export is blocked until this is corrected: 1 reason."
+    return f"Export is blocked until this is corrected: {count} reasons."
+
+
+def files_written(names: tuple[str, ...]) -> str:
+    """The status-bar sentence after a successful write. D19, D83."""
+
+    return "Wrote " + ", ".join(names) + "."
+
+
+def write_failed(names: tuple[str, ...]) -> str:
+    """The sentence when writing the review files fails. D19."""
+
+    if not names:
+        return "The review files could not be written."
+    return "The review files could not be written. Already replaced: " + ", ".join(names) + "."
+
+
+def confirm_write(names: tuple[str, ...], replacing: tuple[str, ...]) -> str:
+    """The confirmation text listing the files to write. D83, D19."""
+
+    lines = ["These files will be written:", *names]
+    if replacing:
+        lines.append("These files will be replaced:")
+        lines.extend(replacing)
+    lines.append(INPUT_NOT_WRITTEN)
+    return "\n".join(lines)
