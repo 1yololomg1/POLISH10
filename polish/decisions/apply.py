@@ -542,8 +542,9 @@ def apply_decision(
     """Append one decision, or refuse it. D79, D86, D91, D92, D96, D98, UXC2, UXC4, OD-22.
 
     A new answer replaces the answer in force or, when there is none, the
-    last answer on that finding that nothing supersedes. When that replaced
-    answer is in ``asked_again``, the new record keeps its evidence digest.
+    last answer on that finding that nothing supersedes.     When that replaced
+    answer is in ``asked_again``, the new record keeps its evidence digest
+    and the new record's id joins ``asked_again``.
 
     The action must be one ``permitted_actions`` allows for the finding's
     block type. STRUCTURAL_DATA_FAILURE, SCIENTIFIC_PRECONDITION_FAILURE and
@@ -681,6 +682,9 @@ def apply_decision(
     findings = session.findings
     if all(item.id != finding.id for item in findings):
         findings = findings + (finding,)
+    asked_again = session.asked_again
+    if replaced is not None and replaced.decision_id in session.asked_again:
+        asked_again = asked_again | frozenset({decision_id})
     return Session(
         schema_version=session.schema_version,
         input_path=session.input_path,
@@ -689,7 +693,7 @@ def apply_decision(
         findings=findings,
         held_ids=session.held_ids,
         hold=session.hold,
-        asked_again=session.asked_again,
+        asked_again=asked_again,
     )
 
 

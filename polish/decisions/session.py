@@ -252,10 +252,12 @@ def load_session(
     one finding are linked by nothing, the later one is considered and the
     earlier one is history. One that no longer matches a finding is reported
     and kept. Answers to session notices are matched with the notices this
-    load raises, after the stage findings are matched. A different hash on
-    this filename reports the ambiguous finding, with USE_SAVED_DECISIONS
-    and START_FRESH, and applies none of the file. The file stays where it
-    is until the user chooses. Loading does not rewrite the file.
+    load raises, after the stage findings are matched. An acknowledged
+    notice stays in ``session.findings`` with its answer in force, and stays
+    out of ``reported``. A different hash on this filename reports the
+    ambiguous finding, with USE_SAVED_DECISIONS and START_FRESH, and applies
+    none of the file. The file stays where it is until the user chooses.
+    Loading does not rewrite the file.
 
     Parameters
     ----------
@@ -280,6 +282,7 @@ def load_session(
     held: set[str] = set()
     records: tuple[DecisionRecord, ...] = ()
     hold = False
+    kept_notices: list[FindingRecord] = []
     if stored_path.is_file():
         payload = _read_session(stored_path)
         if payload["input_name"] != path.name:
@@ -324,6 +327,7 @@ def load_session(
                     if problem is None:
                         applied.append(decision)
                         closed.add(notice.id)
+                        kept_notices.append(notice)
                         continue
                 held.add(decision.decision_id)
             reported = [item for item in reported if item.id not in closed]
@@ -333,7 +337,7 @@ def load_session(
         path,
         file_hash,
         records + tuple(defaults),
-        findings + tuple(item for item in reported),
+        findings + tuple(item for item in reported) + tuple(kept_notices),
         frozenset(held),
         hold,
     )

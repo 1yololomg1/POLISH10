@@ -351,7 +351,8 @@ def commit_batch(
 
     A new record replaces the answer in force or, when there is none, the
     last answer on that finding that nothing supersedes. A prefix strip that
-    replaces an answer in ``asked_again`` keeps that answer's evidence digest.
+    replaces an answer in ``asked_again`` keeps that answer's evidence digest
+    and the new record's id joins ``asked_again``.
 
     ``excluded`` holds member ids. At least one member must remain. A strip
     is one CHOOSE_OPTION on the group, scope DETECTED_GROUP, with a new
@@ -424,6 +425,9 @@ def commit_batch(
             _replacement_digest(finding, previous, session.asked_again),
         )
         records = (record,)
+        asked_again = session.asked_again
+        if previous is not None and previous.decision_id in session.asked_again:
+            asked_again = asked_again | frozenset({record.decision_id})
     else:
         open_ids = _open_ids(session)
         records_list: list[DecisionRecord] = []
@@ -451,6 +455,7 @@ def commit_batch(
                 )
             )
         records = tuple(records_list)
+        asked_again = session.asked_again
     return Session(
         schema_version=session.schema_version,
         input_path=session.input_path,
@@ -459,7 +464,7 @@ def commit_batch(
         findings=session.findings,
         held_ids=session.held_ids,
         hold=session.hold,
-        asked_again=session.asked_again,
+        asked_again=asked_again,
     )
 
 

@@ -242,6 +242,78 @@ def test_a_replay_failure_leaves_the_session_file_in_place(tmp_path: Path, monke
     assert list(path.parent.glob("*.polish-session.*.json")) == []
 
 
+def test_an_answer_corrected_twice_before_a_rerun_is_used_and_not_asked_again(tmp_path: Path):
+    """A second correction before a re-run keeps the first-asked digest. D96, D98."""
+
+    path, tables, app = _well(tmp_path, [("RHOB", "GAPI")])
+    first = _reopen(path, tables, app)
+    warning = _finding(first.units, "unit_incompatible_with_family", "RHOB")
+    mapped = _map(
+        first.session_load.session,
+        warning,
+        "SONIC_COMPRESSIONAL",
+        role=CurveRole.MEASURED_LOG.value,
+    )
+    save_session(mapped)
+    asked = _reopen(path, tables, app)
+    held_id = mapped.decisions[-1].decision_id
+    assert held_id in asked.session_load.session.asked_again
+    reasked_warning = _finding(asked.units, "unit_incompatible_with_family", "RHOB")
+    first_correction = _map(asked.session_load.session, reasked_warning, "GAMMA_RAY_TOTAL")
+    first_id = first_correction.decisions[-1].decision_id
+    assert first_id in first_correction.asked_again
+    second_correction = _map(first_correction, reasked_warning, "BULK_DENSITY")
+    second = second_correction.decisions[-1]
+    assert second.supersedes == first_id
+    assert second.evidence_digest == mapped.decisions[-1].evidence_digest
+    assert second.decision_id in second_correction.asked_again
+    save_session(second_correction)
+    used = _reopen(path, tables, app)
+    rhob = _curve(used.identification, "RHOB")
+    assert rhob.family_id == "BULK_DENSITY"
+    mapping_questions = [
+        item
+        for item in _outstanding_items(used.session_load.session)
+        if item.check == "unit_incompatible_with_family" and item.evidence.as_dict().get("mnemonic") == "RHOB"
+    ]
+    assert mapping_questions == []
+    assert second.decision_id not in used.session_load.session.held_ids
+
+
+def test_an_acknowledged_notice_stays_in_session_findings_after_three_reopens(tmp_path: Path):
+    """An acknowledged session notice stays in the list, with its answer in force. D96."""
+
+    path, tables, app = _well(tmp_path, [("APPLE", "API")])
+    first = _reopen(path, tables, app)
+    question = _finding(first.units, "unit_unresolved", "APPLE")
+    chosen = _choose(first.session_load.session, question, "GAPI", "gamma api units")
+    save_session(chosen)
+    applied = _reopen(path, tables, app)
+    notice = _finding(applied.identification, "mnemonic_unrecognised", "APPLE")
+    mapped = _map(applied.session_load.session, notice, "GAMMA_RAY_TOTAL")
+    save_session(mapped)
+    unmatched = _reopen(path, tables, app)
+    unmatched_notices = [
+        item for item in unmatched.session_load.reported if item.check == "session_decision_unmatched"
+    ]
+    assert len(unmatched_notices) == 1
+    session_notice = unmatched_notices[0]
+    acknowledged = apply_decision(unmatched.session_load.session, session_notice, UserAction.ACKNOWLEDGE)
+    closed = _close_outstanding(acknowledged)
+    save_session(closed)
+    opened = unmatched
+    for _ in range(3):
+        opened = _reopen(path, tables, app)
+        kept = [item for item in opened.session_load.session.findings if item.id == session_notice.id]
+        assert len(kept) == 1
+        current = current_decisions(opened.session_load.session.decisions, opened.session_load.session.held_ids)
+        answer = current.get(session_notice.id)
+        assert answer is not None
+        assert answer.action is UserAction.ACKNOWLEDGE
+        assert session_notice.id not in {item.id for item in opened.session_load.reported}
+        assert _outstanding_items(opened.session_load.session) == []
+
+
 def test_load_session_does_not_rewrite_two_unlinked_answers(tmp_path: Path):
     path, tables, app = _well(tmp_path, [("APPLE", "UNK")])
     first = _reopen(path, tables, app)
