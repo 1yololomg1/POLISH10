@@ -8,9 +8,8 @@ for a code.
 
 from __future__ import annotations
 
-from polish.model.findings import DecisionScope
 from polish.model.states import BlockType, GapClass, IssueDisposition, SampleStatus, UserAction
-from polish.model.words import STAGE_NAMES, structural_sentence, validation_wording, words
+from polish.model.words import STAGE_NAMES, scope_sentence, structural_sentence, validation_wording, words
 
 __all__ = [
     "ACTION_ORDER",
@@ -350,19 +349,6 @@ def values_left_off_log(count: int) -> str:
     if count == 1:
         return "1 value at or below zero is left off this log axis."
     return f"{count} values at or below zero are left off this log axis."
-
-
-def scope_sentence(scope: DecisionScope) -> str:
-    """Where a decision applies, in the words DecisionScope already documents. D91, D103, D105."""
-
-    phrases = {
-        DecisionScope.THIS_ITEM: "This well",
-        DecisionScope.LOCAL_RULE: "All wells",
-        DecisionScope.DETECTED_GROUP: "This file only",
-        DecisionScope.ALL_MATCHING_IN_FILE: "Every matching item in this file",
-        DecisionScope.SELECTED_ITEMS: "Selected items",
-    }
-    return phrases[scope]
 
 
 # Stage 2 trace codes, in words. A code with no entry is shown as itself. D100, D31.

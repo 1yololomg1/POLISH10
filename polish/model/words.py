@@ -9,8 +9,9 @@ WORDS
     One sentence for each member of the enums the window shows.
 words
     Look up that sentence.
-STAGE_NAMES, structural_sentence, validation_wording
-    Stage titles and the two UXC sentences that name a stage or a rule set.
+STAGE_NAMES, structural_sentence, validation_wording, action_past, scope_sentence
+    Stage titles, the two UXC sentences that name a stage or a rule set,
+    past-tense action words for the review report, and where a decision applies.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from __future__ import annotations
 from enum import Enum
 
 from polish.model.dataset import DepthDirection, DepthRegularity
+from polish.model.findings import DecisionScope
 from polish.model.states import (
     BlockType,
     CurveRole,
@@ -168,3 +170,34 @@ def validation_wording(outcome: ValidationOutcome, rule_set_version: str | None)
             return "PASSED (no rule-set version recorded)"
         return f"Validated against rule set v{rule_set_version}"
     return words(outcome)
+
+
+def action_past(action: UserAction) -> str:
+    """The past-tense words for one recorded action in the review report. D100, D95.
+
+    ``words()`` gives the button text. The report names what was recorded.
+    These sentences are not added to ``WORDS``: that table stays equal to
+    the glossary.
+    """
+
+    phrases = {
+        UserAction.ACKNOWLEDGE: "Acknowledged",
+        UserAction.DEFER: "Deferred",
+        UserAction.CHOOSE_OPTION: "Option chosen",
+        UserAction.REJECT_PROPOSAL: "Proposal rejected",
+        UserAction.MAP_EXPLICITLY: "Mapped explicitly",
+    }
+    return phrases[action]
+
+
+def scope_sentence(scope: DecisionScope) -> str:
+    """Where a decision applies, in the words DecisionScope already documents. D91, D103, D105."""
+
+    phrases = {
+        DecisionScope.THIS_ITEM: "This well",
+        DecisionScope.LOCAL_RULE: "All wells",
+        DecisionScope.DETECTED_GROUP: "This file only",
+        DecisionScope.ALL_MATCHING_IN_FILE: "Every matching item in this file",
+        DecisionScope.SELECTED_ITEMS: "Selected items",
+    }
+    return phrases[scope]

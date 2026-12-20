@@ -10,6 +10,9 @@ write_report
     directory the caller names. A failure leaves the previous file in place.
 DescribeReport
     JSON document plus the Markdown rendered from that document.
+_assemble
+    Shared stage-result assembly. The review report reuses it and then
+    replaces the decision-free sections.
 
 A stage that refuses or does not complete is recorded. Later stages are
 "not run" with that reason. Nothing is guessed. Glossary sentences are the
