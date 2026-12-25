@@ -32,13 +32,14 @@ from polish.model.findings import DecisionActor, DecisionRecord, FindingRecord, 
 from polish.model.ids import CurveRef, DatasetId, FileHash
 from polish.model.states import (
     BlockType,
+    CurveRole,
     DependencyRecord,
     ExportPermission,
     IssueDisposition,
     export_permission,
     permitted_actions,
 )
-from polish.model.words import action_past, scope_sentence, words
+from polish.model.words import STAGE_NAMES, action_past, finding_kind, scope_sentence, structural_sentence, words
 from polish.pipeline.run import WellRun
 from polish.provenance.describe import (
     OutputRefused,
@@ -68,9 +69,9 @@ REVIEW_NOTICE = "This report shows POLISH's reading with the decisions in the se
 NO_PASS_CHOICE = "No pass choice applies to this file."
 
 _FINDING_HEADINGS = {
-    BlockType.INFORMATIONAL: "Notices",
-    BlockType.AMBIGUOUS_INTERPRETATION: "Questions",
-    BlockType.RULE_DEPENDENT_WARNING: "Rule warnings",
+    BlockType.INFORMATIONAL: finding_kind(BlockType.INFORMATIONAL, plural=True),
+    BlockType.AMBIGUOUS_INTERPRETATION: finding_kind(BlockType.AMBIGUOUS_INTERPRETATION, plural=True),
+    BlockType.RULE_DEPENDENT_WARNING: finding_kind(BlockType.RULE_DEPENDENT_WARNING, plural=True),
     BlockType.SCIENTIFIC_PRECONDITION_FAILURE: "Methods not run",
     BlockType.STRUCTURAL_DATA_FAILURE: "File failures",
     BlockType.EXPORT_CONFORMANCE_FAILURE: "Export failures",
@@ -324,6 +325,16 @@ def _curve_names(run: WellRun) -> dict[str, str]:
     return names
 
 
+def _review_block_wording(block: BlockType, stage: object) -> str:
+    """The block sentence. A structural stop names the stage that refused. UXC2, D100."""
+
+    if block is BlockType.STRUCTURAL_DATA_FAILURE:
+        if type(stage) is not int or stage < 0 or stage >= len(STAGE_NAMES):
+            raise ValueError(f"A structural finding names stage {stage!r}.")
+        return structural_sentence(STAGE_NAMES[stage])
+    return _sentence(_BLOCK, block.value, "block type")
+
+
 def _subject_words(finding: FindingRecord, names: dict[str, str]) -> str:
     """The curves a finding names, or the whole file. D30, D100."""
 
@@ -402,7 +413,7 @@ def _session_findings(
                     "id": finding.id,
                     "stage": finding.stage,
                     "block_type": finding.block_type.value,
-                    "wording": _sentence(_BLOCK, finding.block_type.value, "block type"),
+                    "wording": _review_block_wording(finding.block_type, finding.stage),
                     "message": finding.message,
                 }
             )
@@ -422,7 +433,7 @@ def _session_findings(
         grouped.append(
             {
                 "block_type": block.value,
-                "wording": _sentence(_BLOCK, block.value, "block type"),
+                "wording": _review_block_wording(block, members[0]["stage"]),
                 "findings": members,
             }
         )
@@ -657,6 +668,13 @@ def _decision_line(finding: dict[str, object]) -> str:
     parts = [str(action), str(decision["scope_words"]), f"{recorded} {decision['time']}"]
     if decision["chosen_option"]:
         parts.append(f"option {decision['chosen_option']}")
+    if decision["action"] == "MAP_EXPLICITLY":
+        if decision["family_id"]:
+            parts.append(str(decision["family_id"]))
+        if decision["role"]:
+            parts.append(words(CurveRole(str(decision["role"]))))
+        if decision["user_label"]:
+            parts.append(str(decision["user_label"]))
     if decision["reason"]:
         parts.append(str(decision["reason"]))
     parts.append(f"({decision['decision_id']})")

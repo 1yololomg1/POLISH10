@@ -9,9 +9,11 @@ WORDS
     One sentence for each member of the enums the window shows.
 words
     Look up that sentence.
-STAGE_NAMES, structural_sentence, validation_wording, action_past, scope_sentence
+STAGE_NAMES, structural_sentence, validation_wording, action_past, scope_sentence,
+finding_kind
     Stage titles, the two UXC sentences that name a stage or a rule set,
-    past-tense action words for the review report, and where a decision applies.
+    past-tense action words for the review report, where a decision applies,
+    and the short kind words for a notice, a question, and a rule warning.
 """
 
 from __future__ import annotations
@@ -189,6 +191,28 @@ def action_past(action: UserAction) -> str:
         UserAction.MAP_EXPLICITLY: "Mapped explicitly",
     }
     return phrases[action]
+
+
+# Short kind words for the export review and the review-report headings.
+# Not added to WORDS: that table stays equal to the glossary. D100, UXC10.
+_FINDING_KIND = {
+    BlockType.INFORMATIONAL: ("Notice", "Notices"),
+    BlockType.AMBIGUOUS_INTERPRETATION: ("Question", "Questions"),
+    BlockType.RULE_DEPENDENT_WARNING: ("Rule warning", "Rule warnings"),
+}
+
+
+def finding_kind(block: BlockType, *, plural: bool = False) -> str:
+    """The short kind word for a notice, a question, or a rule warning. D100, UXC10.
+
+    ``plural`` is the review-report heading. The singular is the waiting row.
+    """
+
+    try:
+        singular, many = _FINDING_KIND[block]
+    except KeyError:
+        raise KeyError(f"{block!r} has no finding-kind words") from None
+    return many if plural else singular
 
 
 def scope_sentence(scope: DecisionScope) -> str:

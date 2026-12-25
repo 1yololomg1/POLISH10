@@ -429,7 +429,7 @@ HEADING_OUT_OF_DATE = "Out of date"
 HEADING_FILES = "Files that will be written"
 NOTHING_WAITING = "No item is waiting for a disposition."
 NOTHING_DEFERRED = "No item is deferred."
-NOTHING_CANNOT = "No finding cannot be overridden."
+NOTHING_CANNOT = "None."
 NOTHING_OUT_OF_DATE = "Nothing is out of date."
 CONFIRM_WRITE_TITLE = "Write review files"
 
@@ -464,10 +464,13 @@ def write_failed(names: tuple[str, ...]) -> str:
     return "The review files could not be written. Already replaced: " + ", ".join(names) + "."
 
 
-def confirm_write(names: tuple[str, ...], replacing: tuple[str, ...]) -> str:
-    """The confirmation text listing the files to write. D83, D19."""
+def confirm_write(names: tuple[str, ...], replacing: tuple[str, ...], folder: str) -> str:
+    """The confirmation text listing the files to write and the folder. D83, D19.
 
-    lines = ["These files will be written:", *names]
+    The folder is named on screen only. The report still names files, not folders.
+    """
+
+    lines = [f"These files will be written to {folder}:", *names]
     if replacing:
         lines.append("These files will be replaced:")
         lines.extend(replacing)

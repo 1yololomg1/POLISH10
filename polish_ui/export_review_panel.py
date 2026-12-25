@@ -13,7 +13,7 @@ from PySide6 import QtCore, QtWidgets
 from polish.decisions.apply import current_decisions
 from polish.decisions.session import Session
 from polish.model.states import BlockType, IssueDisposition
-from polish.model.words import STAGE_NAMES, words
+from polish.model.words import STAGE_NAMES, finding_kind
 from polish.pipeline.run import WellRun
 from polish_ui import wording
 from polish_ui.loading import ReviewState
@@ -88,7 +88,7 @@ class ExportReviewPanel(QtWidgets.QWidget):
         if not state.waiting:
             self._add_text(wording.NOTHING_WAITING)
         for finding in state.waiting:
-            self._finding_row(finding, reasons.get(finding.id))
+            self._finding_row(finding, reasons.get(finding.id), finding_kind(finding.block_type))
 
         self._heading(wording.HEADING_DEFERRED)
         deferred = []
@@ -113,7 +113,8 @@ class ExportReviewPanel(QtWidgets.QWidget):
         if not blocked:
             self._add_text(wording.NOTHING_CANNOT)
         for finding in blocked:
-            self._finding_row(finding, reasons.get(finding.id))
+            shown = wording.block_sentence(finding.block_type, STAGE_NAMES[finding.stage])
+            self._finding_row(finding, reasons.get(finding.id), shown)
 
         self._heading(wording.HEADING_OUT_OF_DATE)
         stale_stages = [
@@ -182,10 +183,9 @@ class ExportReviewPanel(QtWidgets.QWidget):
                 found.append(tip)
         return tuple(found)
 
-    def _finding_row(self, finding: object, reason: str | None) -> None:
+    def _finding_row(self, finding: object, reason: str | None, shown: str) -> None:
         message = getattr(finding, "message")
-        block = getattr(finding, "block_type")
-        label = QtWidgets.QLabel(f"{message} ({words(block)})")
+        label = QtWidgets.QLabel(f"{message} ({shown})")
         label.setWordWrap(True)
         if reason:
             label.setToolTip(reason)

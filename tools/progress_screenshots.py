@@ -346,7 +346,9 @@ def _show_confirm(window: object, application: object):
     box.setWindowTitle("Write review files")
     from polish_ui import wording
 
-    box.setText(wording.confirm_write(names, ()))
+    # The grab names a made-up folder, not a path from this computer.
+    folder = Path(window._result.path).name.removesuffix(".las")
+    box.setText(wording.confirm_write(names, (), folder))
     write = box.addButton(wording.WRITE_BUTTON, QtWidgets.QMessageBox.ButtonRole.AcceptRole)
     cancel = box.addButton(wording.CANCEL_BUTTON, QtWidgets.QMessageBox.ButtonRole.RejectRole)
     box.setDefaultButton(cancel)

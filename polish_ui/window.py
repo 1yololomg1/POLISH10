@@ -2138,7 +2138,8 @@ class MainWindow(QtWidgets.QMainWindow):
                 return
         replacing = tuple(path.name for path in targets if path.exists())
         names = tuple(path.name for path in targets)
-        if not self._confirm_review_write(names, replacing):
+        folder = str(Path(chosen).resolve().parent)
+        if not self._confirm_review_write(names, replacing, folder):
             return
         report = build_review(
             self._result.run,
@@ -2159,12 +2160,12 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         self.statusBar().showMessage(wording.files_written(tuple(path.name for path in written)))
 
-    def _confirm_review_write(self, names: tuple[str, ...], replacing: tuple[str, ...]) -> bool:
+    def _confirm_review_write(self, names: tuple[str, ...], replacing: tuple[str, ...], folder: str) -> bool:
         """Final confirmation. Cancel is the default. D83."""
 
         box = QtWidgets.QMessageBox(self)
         box.setWindowTitle(wording.CONFIRM_WRITE_TITLE)
-        box.setText(wording.confirm_write(names, replacing))
+        box.setText(wording.confirm_write(names, replacing, folder))
         write = box.addButton(wording.WRITE_BUTTON, QtWidgets.QMessageBox.ButtonRole.AcceptRole)
         cancel = box.addButton(wording.CANCEL_BUTTON, QtWidgets.QMessageBox.ButtonRole.RejectRole)
         box.setDefaultButton(cancel)

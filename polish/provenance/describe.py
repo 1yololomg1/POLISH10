@@ -29,6 +29,7 @@ from pathlib import Path
 from polish import __version__
 from polish.decisions.versions import versions_in_force
 from polish.model.states import BlockType, StageStatus
+from polish.model.words import STAGE_NAMES, structural_sentence
 from polish.stages.s00_ingest import IngestResult, UnclassifiedIngest, ingest
 from polish.stages.s01_depth import DepthAxisResult, classify
 from polish.stages.s02_identify import IdentificationResult, identify
@@ -335,7 +336,7 @@ def _assemble(
             "id": item["id"],
             "stage": item["stage"],
             "block_type": item["block_type"],
-            "wording": _sentence(_BLOCK, item["block_type"], "block type"),
+            "wording": _block_wording(str(item["block_type"]), item["stage"]),
             "message": item["message"],
         }
         for item in findings
@@ -488,7 +489,7 @@ def _grouped_findings(findings: list[dict[str, object]]) -> list[dict[str, objec
         groups.append(
             {
                 "block_type": block.value,
-                "wording": _sentence(_BLOCK, block.value, "block type"),
+                "wording": _block_wording(block.value, members[0]["stage"]),
                 "findings": [
                     {
                         "id": item["id"],
@@ -748,6 +749,16 @@ def _not_verified() -> list[dict[str, object]]:
     if not marked:
         raise DescribeError("Rule files in force carry no PARTIAL or unverified marking.")
     return found
+
+
+def _block_wording(block_value: str, stage: object) -> str:
+    """The block sentence. A structural stop names the stage that refused. UXC2, D100."""
+
+    if block_value == BlockType.STRUCTURAL_DATA_FAILURE.value:
+        if type(stage) is not int or stage < 0 or stage >= len(STAGE_NAMES):
+            raise DescribeError(f"A structural finding names stage {stage!r}.")
+        return structural_sentence(STAGE_NAMES[stage]) + "."
+    return _sentence(_BLOCK, block_value, "block type")
 
 
 def _sentence(table: dict[str, str], code: str, field: str) -> str:

@@ -2788,7 +2788,7 @@ Report in the standard format.
 
 **Needs:** P22.
 
-3a. PNG for now (PDF later); full well or a chosen interval (D107); built in P22b.
+3a. QC images (domain expert, 14 Sept, the thing other tools don't give him): PNG for now (PDF later), of the coverage track and the current log tracks, over the full well or a chosen interval (D107). Drawn by polish_ui from the same polish/render rows and tracks the window shows (polish/ imports no UI toolkit), with file name, input SHA-256, POLISH version, date and legend printed on the image. They must remain legible in greyscale (test as in P19). The original file is never opened for writing (D17).
 
 **End of the read-only milestone.** This is where OD-19 (D16) gets answered for real: release here, or continue.
 
