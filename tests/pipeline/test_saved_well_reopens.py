@@ -22,7 +22,12 @@ from polish.decisions.session import (
     save_session,
     session_path,
 )
+from polish.decisions.versions import versions_in_force
+from polish.deps import stamp_run
+from polish.model.findings import finding_key
+from polish.model.ids import FileHash
 from polish.model.states import BlockType, CurveRole, UserAction
+from polish.provenance.review import export_records, review_permission
 from tests.pipeline.test_run_well import (
     _choose,
     _curve,
@@ -335,3 +340,52 @@ def test_load_session_does_not_rewrite_two_unlinked_answers(tmp_path: Path):
     assert current[notice.id].decision_id == later_record.decision_id
     assert earlier.decisions[-1].decision_id in loaded.session.held_ids
     assert notice.id not in _outstanding_ids(loaded.session)
+
+
+def test_an_old_depth_acknowledgement_is_reported_and_export_follows(tmp_path: Path):
+    """An answer to the depth curve's old not_validated item is not applied. D96, D108.
+
+    The session file is written here. No old commit is checked out. The
+    identity is the one Stage 4 used: column and mnemonic.
+    """
+
+    path, tables, app = _well(tmp_path, [("GR", "GAPI"), ("DT", "US/FT")])
+    old_id = finding_key(4, "not_validated", (("column", "0"), ("mnemonic", "DEPT")))
+    payload = {
+        "schema_version": "3",
+        "file_hash": FileHash.from_path(path).hex_digest,
+        "input_name": path.name,
+        "decisions": [
+            {
+                "decision_id": "dec-old-dept-not-validated",
+                "finding_id": old_id,
+                "action": "ACKNOWLEDGE",
+                "issue_disposition": "ACCEPTED",
+                "reason": "",
+                "chosen_option": None,
+                "scope": "THIS_ITEM",
+                "actor": "USER",
+                "timestamp": "2026-12-20T12:00:00+00:00",
+                "app_version": "0.0.0",
+                "versions_in_force": dict(versions_in_force()),
+                "supersedes": None,
+                "evidence_digest": "ab" * 32,
+                "family_id": None,
+                "user_label": None,
+                "role": None,
+                "batch_id": None,
+                "excluded": [],
+            }
+        ],
+    }
+    stored = session_path(path)
+    stored.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8", newline="\n")
+    opened = _reopen(path, tables, app)
+    unmatched = [item for item in opened.session_load.reported if item.check == "session_decision_unmatched"]
+    assert len(unmatched) == 1
+    assert old_id in unmatched[0].message
+    acknowledged = apply_decision(opened.session_load.session, unmatched[0], UserAction.ACKNOWLEDGE)
+    save_session(_close_outstanding(acknowledged))
+    again = _reopen(path, tables, app)
+    permission = review_permission(again.session_load.session, export_records(stamp_run(again), again.session_load.session))
+    assert permission.allowed is True

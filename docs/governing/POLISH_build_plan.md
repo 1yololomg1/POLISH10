@@ -21,7 +21,7 @@ This document adds exactly two handles and nothing else:
 - **OD-nn** — an open decision listed in Part 1
 - **Pnn** — a Cursor prompt in Part 5
 
-Everything else keeps the handle its source document gave it: **Stage 0–10**, **D1–D107**, **F1–F19**, **UXC1–UXC10**, **DEP-UX-nn**, **C1–C7**. No "Phase" numbers appear here — milestones are named, not numbered, because the contracts document and the supplement each already have a different "Phase 0" (see OD-08).
+Everything else keeps the handle its source document gave it: **Stage 0–10**, **D1–D108**, **F1–F19**, **UXC1–UXC10**, **DEP-UX-nn**, **C1–C7**. No "Phase" numbers appear here — milestones are named, not numbered, because the contracts document and the supplement each already have a different "Phase 0" (see OD-08).
 
 Slots in prompts look like **⟦OD-nn: …⟧**. A prompt with an unfilled slot is not ready to send.
 
@@ -525,7 +525,7 @@ but was invented is the worst possible defect.
 
 ## Governing documents (in docs/governing/)
 - POLISH_pipeline_contracts.md — invariants C1–C7
-- POLISH_decision_register.md — decisions D1–D107, findings F1–F19
+- POLISH_decision_register.md — decisions D1–D108, findings F1–F19
 - POLISH_design_brief.md — interface intent
 - POLISH_UIUX_cohesion_supplement.md — UXC items (adopted: UXC1–UXC10, all ten)
 - POLISH_build_plan.md — open decisions OD-nn, prompts Pnn
@@ -3143,7 +3143,7 @@ Implements: D14, D1 (PyInstaller constraints), supplement Part F scenarios 1–6
 | `evidence_tier` | curve identification | CITED · OBSERVED · USER_DEFINED · PROPOSED · NO_MATCH | D33 |
 | `processing_eligibility` | curve | ELIGIBLE · NOT_ELIGIBLE_NO_FAMILY · NOT_ELIGIBLE_LOW_TIER · NOT_ELIGIBLE_UNIT_UNRESOLVED · NOT_ELIGIBLE_ROLE | D34, D11/F15 |
 | `unit_interpretation` | curve | RECOGNISED · ABSENT · EMPTY · UNRECOGNISED · INCOMPATIBLE_WITH_FAMILY | C1, D87 |
-| `validation_outcome` | curve | PASSED · PLAUSIBILITY_WARNING · HARD_VIOLATION_EXCLUDED · NOT_ELIGIBLE · PENDING · NOT_APPLICABLE | UXC9 |
+| `validation_outcome` | curve | PASSED · PLAUSIBILITY_WARNING · HARD_VIOLATION_EXCLUDED · NOT_ELIGIBLE · PENDING · NOT_APPLICABLE · CHECKED_BY_DEPTH_AXIS | UXC9, D108 |
 | `sample_status` | sample | MEASURED · INVALID · ABSENT · CREATED · CHANGED · RESAMPLED | D44 — **no REFUSED**. INVALID = outside a confirmed hard limit; *whether* it is excluded from the processed file is a separate recorded decision (dad, 1.2) |
 | `output_inclusion` | invalid sample | PENDING_DECISION · EXCLUDED · KEPT | Dad 1.2; D17 (original never altered) |
 | `gap_class` | gap | OUTSIDE_INTERVAL · TOOL_ABSENCE_EVIDENCED · DROPOUT · AMBIGUOUS (+ evidence, confidence) | D49 |

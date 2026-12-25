@@ -1,4 +1,4 @@
-# POLISH — Decision Register (D1–D107)
+# POLISH — Decision Register (D1–D108)
 
 **Compiled 13 September 2026. Revision 2** — external review folded in.
 Companion document to the four-pass review.
@@ -297,7 +297,13 @@ narrow to hold it. A reviewer should weight scepticism accordingly.
 |---|---|---|---|
 | D107 | Read-only release outputs (OD-27). The read-only export writes the review report (Markdown + JSON), built from the run the window shows with the session's decisions applied, and a copy of the session file. The report names files, not folders. QC images are PNG for now (PDF later), of the full well or of an interval the user chooses (P22b). The export review is a summary in the reserved strip and a full review in a third tab of the queue region. The describe report and command stay decision-free. | AC | NEW - owner AC, 20 Dec 2026. |
 
-*(Register ends at D107. See the Count section below for verified tallies. The
+## 25. Added 25 December 2026 (P22c)
+
+| ID | Decision | Source | Status |
+|---|---|---|---|
+| D108 | The depth index is not range-validated. Depth Axis checks it, so Stage 4 records it as CHECKED_BY_DEPTH_AXIS (a new, appended state) and raises no item for it. A well no longer needs an acknowledgement for its depth curve before export. | AC | NEW - owner AC, 25 Dec 2026. |
+
+*(Register ends at D108. See the Count section below for verified tallies. The
 "44 decisions" figure in the four-pass review was an estimate stated as a count
 and is wrong.)*
 
@@ -309,7 +315,7 @@ Verified by parsing this document, not estimated.
 
 | | Count |
 |---|---|
-| **Total register entries** | **107** (D1–D107, continuous, plus struck D20a) |
+| **Total register entries** | **108** (D1–D108, continuous, plus struck D20a) |
 | Decisions made during the project week | 82 |
 | Added by the internal four-pass review | 2 (D41, D42) |
 | Added by external review | 4 (D85–D88) |
@@ -320,7 +326,7 @@ Verified by parsing this document, not estimated.
 | Source | Count |
 |---|---|
 | DESIGN — Claude's proposals, unchallenged | 58 |
-| AC — project owner | 35 |
+| AC — project owner | 36 |
 | DAD — domain expert | 7 |
 | REVIEW — external review | 4 |
 | REPO — verified in code | 3 |
@@ -331,7 +337,7 @@ Verified by parsing this document, not estimated.
 |---|---|
 | — not flagged | 55 |
 | REVISE | 14 |
-| NEW | 25 |
+| NEW | 26 |
 | RESOLVED | 7 |
 | OPEN | 2 |
 | PARTIAL | 3 |
@@ -341,7 +347,7 @@ Verified by parsing this document, not estimated.
 
 Counts parsed from the table rows, not tallied by hand. All three CONFLICT rows
 from revision 1 are now RESOLVED, plus D8. D12 Part Two is RESOLVED (CLOSED 23 Sept).
-D13 and D67 are RESOLVED from the domain-expert follow-up (16 Sept). D89 is NEW. D90 is NEW. D91 is NEW. D92 is NEW. D93 is NEW. D94 is NEW. D95 is NEW. D96 is NEW. D97 is NEW. D98 is NEW. D99 is NEW. D100 is NEW. D101 is NEW. D102 is NEW. D103 is NEW. D104 is NEW. D105 is NEW. D106 is NEW. D107 is NEW.
+D13 and D67 are RESOLVED from the domain-expert follow-up (16 Sept). D89 is NEW. D90 is NEW. D91 is NEW. D92 is NEW. D93 is NEW. D94 is NEW. D95 is NEW. D96 is NEW. D97 is NEW. D98 is NEW. D99 is NEW. D100 is NEW. D101 is NEW. D102 is NEW. D103 is NEW. D104 is NEW. D105 is NEW. D106 is NEW. D107 is NEW. D108 is NEW.
 D20a is struck and excluded from these counts.
 
 ### Findings

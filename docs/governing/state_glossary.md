@@ -101,6 +101,7 @@ Applies to a curve. Rows: UXC9. Wording is the UXC9 status language table.
 | `NOT_ELIGIBLE` | No eligible rule was applied, because family or unit confidence is insufficient. This is not a pass. | UXC9, D11, D87 | Not automatically validated |
 | `PENDING` | Validation has not been run. | UXC9 | Validation pending |
 | `NOT_APPLICABLE` | An eligible curve whose samples are all absent was not validated. It is not a pass. | UXC9, F06 | Validation method not applicable |
+| `CHECKED_BY_DEPTH_AXIS` | The depth index. Depth Axis checked it: every depth is a number, depths increase, and the spacing and end depths are compared with the header. No range rule applies to it. | D108, UXC9 | Checked by Depth Axis |
 
 ## sample_status
 

@@ -86,6 +86,7 @@ WORDS: dict[Enum, str] = {
     ValidationOutcome.NOT_ELIGIBLE: "Not automatically validated",
     ValidationOutcome.PENDING: "Validation pending",
     ValidationOutcome.NOT_APPLICABLE: "Validation method not applicable",
+    ValidationOutcome.CHECKED_BY_DEPTH_AXIS: "Checked by Depth Axis",
     SampleStatus.MEASURED: "Measured value",
     SampleStatus.INVALID: "Outside a hard limit",
     SampleStatus.ABSENT: "No value",

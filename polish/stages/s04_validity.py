@@ -1,7 +1,7 @@
 """Stage 4: validity, the rule library, and the gap inventory. It does not rewrite samples.
 
 Implements D11 (as revised by F15), D87, D44, D49 (as revised by F6), D50, D66,
-D26, D92, D96, C2, C3, UXC4, UXC6, and UXC9. This is the keystone stage (D26).
+D26, D92, D96, D108, C2, C3, UXC4, UXC6, and UXC9. This is the keystone stage (D26).
 
 Structure
 ---------
@@ -39,6 +39,10 @@ keep or exclude (D92). How a later stage treats a suspicious sample that is
 still PENDING_DECISION is not decided here (P23 onward). An eligible curve
 whose samples are all absent is NOT_APPLICABLE (F06, UXC9). The SP rule
 stays a log-level review flag. It does not mark a sample.
+
+The curve whose identification role is INDEX is CHECKED_BY_DEPTH_AXIS (D108).
+No range rule is applied to it, even when a family rule exists for its
+family. Stage 4 raises no item for it.
 """
 
 from __future__ import annotations
@@ -54,6 +58,7 @@ from polish.model.findings import DecisionScope, Evidence, FindingRecord, findin
 from polish.model.ids import CurveRef
 from polish.model.states import (
     BlockType,
+    CurveRole,
     GapClass,
     GapClassification,
     GapFillOutcome,
@@ -281,6 +286,7 @@ class CurveValidity:
 
     ``rule_set_version`` is set only for PASSED. The non-finite rule alone
     does not set it. ``ineligibility_reason`` is set only for NOT_ELIGIBLE.
+    The depth index is CHECKED_BY_DEPTH_AXIS (D108).
     """
 
     curve: CurveRef
@@ -601,7 +607,13 @@ def _prepare_curve(
     stored = curve.values
     absent = numpy.isnan(stored)
     grid = dataset.grid.values
-    family_rules = tuple(rule for rule in rules if rule.family is not None and rule.family == identification.family_id)
+    # D108: no range rule on the depth index, even if its family has one.
+    if identification.role is CurveRole.INDEX:
+        family_rules: tuple[ValidityRule, ...] = ()
+    else:
+        family_rules = tuple(
+            rule for rule in rules if rule.family is not None and rule.family == identification.family_id
+        )
     applied: list[str] = []
     hits: list[_Hit] = []
     hard_indexes: dict[int, list[str]] = {}
@@ -1058,7 +1070,7 @@ def assess(
     tool_groups: Mapping[str, str] | None = None,
     shared: SharedDefinition | None = None,
 ) -> ValidityResult:
-    """Assess every curve. D11, D87, D44, D49, D50, D66, D96, C2, C3, UXC6, UXC9.
+    """Assess every curve. D11, D87, D44, D49, D50, D66, D96, D108, C2, C3, UXC6, UXC9.
 
     Does not write the dataset. Declared nulls (NaN) are ABSENT. A finite
     value equal to an undeclared sentinel stays a number. ±inf is INVALID
@@ -1140,8 +1152,12 @@ def assess(
         classified = _gaps_for(item, prepared, shared, grid)
         gap_records = tuple(gap for gap, _match in classified)
         summaries = _summaries(item.samples, gap_records, grid)
-        outcome, rule_version, reason, evidence_text = _outcome(item, version)
-        _add_findings(ledger, item, outcome, reason, evidence_text, classified, grid, non_finite)
+        if item.identification.role is CurveRole.INDEX:
+            outcome = ValidationOutcome.CHECKED_BY_DEPTH_AXIS
+            rule_version, reason, evidence_text = None, None, None
+        else:
+            outcome, rule_version, reason, evidence_text = _outcome(item, version)
+            _add_findings(ledger, item, outcome, reason, evidence_text, classified, grid, non_finite)
         recorded.append(
             CurveValidity(
                 curve=item.curve.ref,
@@ -1196,6 +1212,7 @@ CONTRACT = StageContract(
         "A GAPI rule is not applied to a CPS curve.",
         "OD-13 is unset, so dropout and an uninjected shared gap cannot be classified as such.",
         "An eligible curve with no measured samples is NOT_APPLICABLE. It is not PASSED.",
+        "The depth index is checked by Depth Axis. No range rule is applied to it, and Stage 4 raises no item for it.",
     ),
     depends_on_stages=(0, 1, 2, 3),
     alters_data=False,

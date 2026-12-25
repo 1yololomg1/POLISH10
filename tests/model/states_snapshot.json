@@ -266,6 +266,10 @@
     ],
     [
       "ValidationOutcome",
+      "CHECKED_BY_DEPTH_AXIS"
+    ],
+    [
+      "ValidationOutcome",
       "HARD_VIOLATION_EXCLUDED"
     ],
     [

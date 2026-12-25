@@ -101,6 +101,7 @@ class ValidationOutcome(Enum):
     NOT_ELIGIBLE = "NOT_ELIGIBLE"
     PENDING = "PENDING"
     NOT_APPLICABLE = "NOT_APPLICABLE"
+    CHECKED_BY_DEPTH_AXIS = "CHECKED_BY_DEPTH_AXIS"
 
 
 class SampleStatus(Enum):

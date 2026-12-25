@@ -530,6 +530,37 @@ def test_runner_leaves_source_arrays_unchanged(tmp_path: Path):
     assert passed.rule_set_version == "1"
 
 
+def test_the_depth_index_is_checked_by_depth_axis_and_raises_no_item(tmp_path: Path):
+    """The depth index is not range-validated. GR and DT still pass. D108, UXC9.
+
+    A curve that is not the index and has no family rule stays NOT_ELIGIBLE
+    with its not_validated item: test_curve_with_no_family_rule_is_not_passed.
+    """
+
+    _ingested, _depth, identified, _units, result = _pipeline(
+        tmp_path, _las([("GR", "GAPI"), ("DT", "US/FT")], [["50", "51"], ["80", "81"]])
+    )
+    dept = _one(result, "DEPT")
+    assert identified.curves[0].role.value == "INDEX"
+    assert dept.outcome is ValidationOutcome.CHECKED_BY_DEPTH_AXIS
+    assert dept.rule_set_version is None
+    assert dept.family_rules_applied == ()
+    assert dept.ineligibility_reason is None
+    assert all(sample.status is SampleStatus.MEASURED for sample in dept.samples)
+    about_dept = [
+        item
+        for item in result.findings
+        if item.evidence.as_dict().get("mnemonic") == "DEPT"
+        or any(ref.column_index == 0 for ref in item.subject_refs)
+    ]
+    assert about_dept == []
+    assert not any(item.check in {"not_validated", "no_measured_samples"} and "DEPT" in item.message for item in result.findings)
+    gr = _one(result, "GR")
+    dt = _one(result, "DT")
+    assert gr.outcome is ValidationOutcome.PASSED
+    assert dt.outcome is ValidationOutcome.PASSED
+
+
 def _density_body() -> str:
     null = "-999.25"
     present = ["2.3", "2.3", null, null, null, "2.4", "2.4"]
@@ -600,30 +631,30 @@ _FIXTURE_FLAGS: dict[str, object] = {
         "flags": {},
         "gaps": {"AMBIGUOUS": 109, "OUTSIDE_INTERVAL": 104},
         "non_finite": 0,
-        "outcomes": {"NOT_ELIGIBLE": 171},
+        "outcomes": {"CHECKED_BY_DEPTH_AXIS": 1, "NOT_ELIGIBLE": 170},
     },
     "30_3-5 S.las": {
         "flags": {"BULK_DENSITY": 4, "NEUTRON_POROSITY": 1, "PHOTOELECTRIC_FACTOR": 1},
         "gaps": {"AMBIGUOUS": 7, "OUTSIDE_INTERVAL": 24},
         "non_finite": 0,
-        "outcomes": {"NOT_ELIGIBLE": 11, "PASSED": 2, "PLAUSIBILITY_WARNING": 3},
+        "outcomes": {"CHECKED_BY_DEPTH_AXIS": 1, "NOT_ELIGIBLE": 10, "PASSED": 2, "PLAUSIBILITY_WARNING": 3},
     },
     "34_10-19.las": {
         "flags": {"BULK_DENSITY": 119, "NEUTRON_POROSITY": 45, "SPONTANEOUS_POTENTIAL": 6703},
         "gaps": {"AMBIGUOUS": 21, "OUTSIDE_INTERVAL": 30},
         "non_finite": 0,
-        "outcomes": {"NOT_ELIGIBLE": 12, "PASSED": 3, "PLAUSIBILITY_WARNING": 3},
+        "outcomes": {"CHECKED_BY_DEPTH_AXIS": 1, "NOT_ELIGIBLE": 11, "PASSED": 3, "PLAUSIBILITY_WARNING": 3},
     },
     "WLC_PETRO_COMPUTED_INPUT_1_15_9-F-1B.las": {
         "flags": {"RESISTIVITY_DEEP": 40},
         "gaps": {"AMBIGUOUS": 21, "OUTSIDE_INTERVAL": 42},
         "non_finite": 0,
-        "outcomes": {"NOT_ELIGIBLE": 17, "PASSED": 5, "PLAUSIBILITY_WARNING": 1},
+        "outcomes": {"CHECKED_BY_DEPTH_AXIS": 1, "NOT_ELIGIBLE": 16, "PASSED": 5, "PLAUSIBILITY_WARNING": 1},
     },
     "new_file_null_minus_999.las": {
         "flags": {},
         "gaps": {},
         "non_finite": 0,
-        "outcomes": {"NOT_ELIGIBLE": 1, "PASSED": 1},
+        "outcomes": {"CHECKED_BY_DEPTH_AXIS": 1, "PASSED": 1},
     },
 }

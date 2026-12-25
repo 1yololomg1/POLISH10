@@ -105,6 +105,10 @@ _VALIDATION = {
     "NOT_ELIGIBLE": "Not automatically validated",
     "PENDING": "Validation pending",
     "NOT_APPLICABLE": "Validation method not applicable",
+    "CHECKED_BY_DEPTH_AXIS": (
+        "The depth index. Depth Axis checked it: every depth is a number, depths increase, "
+        "and the spacing and end depths are compared with the header. No range rule applies to it."
+    ),
 }
 _GAP_CLASS = {
     "OUTSIDE_INTERVAL": "The gap lies outside the measured interval.",
