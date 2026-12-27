@@ -1382,8 +1382,19 @@ class MainWindow(QtWidgets.QMainWindow):
                 plan.append(_Track(self._mnemonic(column), column, None, False))
         return plan
 
-    def _draw_placeholder(self, plot: object, spec: _Track) -> None:
-        """An empty or hidden track: grey italic slot name, and the sentence. D105."""
+    def _draw_placeholder(
+        self,
+        plot: object,
+        spec: _Track,
+        *,
+        parent: QtWidgets.QWidget | None = None,
+        notes: list[_TrackSentence] | None = None,
+    ) -> None:
+        """An empty or hidden track: grey italic slot name, and the sentence. D105.
+
+        ``parent`` is the widget the sentence is parented to. ``notes`` is the
+        list that keeps it. Both default to the live track widget and list.
+        """
 
         _set_title(plot, _short(spec.header), EMPTY_SLOT_INK, italic=True)
         plot.titleLabel.setToolTip(spec.note or "")
@@ -1392,7 +1403,7 @@ class MainWindow(QtWidgets.QMainWindow):
         plot.setXRange(0, 1, padding=0)
         plot.enableAutoRange(x=False, y=False)
         if spec.note:
-            self._add_placeholder_note(plot, spec.note)
+            self._add_placeholder_note(plot, spec.note, parent=parent, notes=notes)
 
     def _draw_curve(
         self,
@@ -1402,6 +1413,8 @@ class MainWindow(QtWidgets.QMainWindow):
         spec: _Track,
         depths: numpy.ndarray,
         tables: object,
+        *,
+        line_width: float = CURVE_WIDTH,
     ) -> None:
         """One curve: its colour, a broken line at invalid samples, and its unit label. D72, D105, C7."""
 
@@ -1432,7 +1445,7 @@ class MainWindow(QtWidgets.QMainWindow):
         plot.titleLabel.setToolTip(tip)
         plot.setLabel("bottom", label, color=AXIS_COLOUR)
         plot.getAxis("bottom").reserve_for_separate_labels()
-        plot.plot(values, depths, connect="finite", pen=pyqtgraph.mkPen(colour, width=CURVE_WIDTH))
+        plot.plot(values, depths, connect="finite", pen=pyqtgraph.mkPen(colour, width=line_width))
         original = numpy.asarray(curve.values, dtype=float)
         draw_x = invalid & numpy.isfinite(original)
         if log_scale:
@@ -1443,26 +1456,42 @@ class MainWindow(QtWidgets.QMainWindow):
                 depths[draw_x],
                 pen=None,
                 symbol="x",
-                symbolPen=pyqtgraph.mkPen(colour, width=CURVE_WIDTH),
+                symbolPen=pyqtgraph.mkPen(colour, width=line_width),
                 symbolBrush=None,
                 symbolSize=8,
             )
 
-    def _link_depth(self, dataset: object, low: float, high: float) -> None:
-        """Every track shares one depth range. The depth column carries the values. D88, D105."""
+    def _link_depth(
+        self,
+        dataset: object,
+        low: float,
+        high: float,
+        *,
+        plots: list[tuple[object, int]] | None = None,
+        row_plots: list[object] | None = None,
+        depth_column: _DepthColumn | None = None,
+    ) -> None:
+        """Every track shares one depth range. The depth column carries the values. D88, D105.
 
-        if not self._row_plots:
-            self.depth_column.hide_depths()
+        ``plots``, ``row_plots`` and ``depth_column`` default to the live curve
+        plots, the live row and the live depth column.
+        """
+
+        curve_plots = self._plots if plots is None else plots
+        tracks = self._row_plots if row_plots is None else row_plots
+        column = self.depth_column if depth_column is None else depth_column
+        if not tracks:
+            column.hide_depths()
             return
-        master = self._plots[0][0] if self._plots else self._row_plots[0]
-        for plot in self._row_plots:
+        master = curve_plots[0][0] if curve_plots else tracks[0]
+        for plot in tracks:
             if plot is not master:
                 plot.setYLink(master)
         depth_unit = dataset.grid.unit if dataset.grid.unit else "no unit"
-        self.depth_column.show_depths(depth_unit, master)
+        column.show_depths(depth_unit, master)
         # The depth column's blank bottom band is the same height as a track's
         # value axis, so its plotting area lines up with the tracks. D105.
-        self.depth_column.plot.getAxis("bottom").setHeight(self._row_plots[0].getAxis("bottom").minimumHeight())
+        column.plot.getAxis("bottom").setHeight(tracks[0].getAxis("bottom").minimumHeight())
         if low != high:
             master.setYRange(low, high, padding=0)
             master.enableAutoRange(y=False)
@@ -1523,22 +1552,26 @@ class MainWindow(QtWidgets.QMainWindow):
         layout.setSpacing(0)
         layout.setContentsMargins(0, 0, 0, 0)
         for index, width in enumerate(widths):
-            layout.setColumnFixedWidth(index, width)
-            layout.setColumnStretchFactor(index, 0)
-            plot = self._row_plots[index]
-            plot.setMinimumWidth(width)
-            plot.setMaximumWidth(width)
-            inner = plot.layout
-            inner.setColumnFixedWidth(0, 0)
-            inner.setColumnFixedWidth(2, 0)
-            inner.setColumnFixedWidth(1, width)
-            plot.titleLabel.setMinimumWidth(0)
-            plot.titleLabel.setMaximumWidth(width)
-            plot.getAxis("bottom").setMaximumWidth(width)
+            self._set_one_track_width(self._row_plots[index], width, layout=layout, index=index)
         total = sum(widths)
         if self.tracks.width() != total or self.tracks.height() != height:
             self.tracks.setFixedSize(total, height)
         self._place_placeholder_notes()
+
+    def _set_one_track_width(self, plot: object, width: int, *, layout: object, index: int) -> None:
+        """Set one plot to one width. The plotting area is that width. D105."""
+
+        layout.setColumnFixedWidth(index, width)
+        layout.setColumnStretchFactor(index, 0)
+        plot.setMinimumWidth(width)
+        plot.setMaximumWidth(width)
+        inner = plot.layout
+        inner.setColumnFixedWidth(0, 0)
+        inner.setColumnFixedWidth(2, 0)
+        inner.setColumnFixedWidth(1, width)
+        plot.titleLabel.setMinimumWidth(0)
+        plot.titleLabel.setMaximumWidth(width)
+        plot.getAxis("bottom").setMaximumWidth(width)
 
     def _clear_placeholder_notes(self) -> None:
         for label in self._placeholder_notes:
@@ -1547,34 +1580,64 @@ class MainWindow(QtWidgets.QMainWindow):
             label.setParent(None)
         self._placeholder_notes = []
 
-    def _add_placeholder_note(self, plot: object, message: str) -> None:
+    def _add_placeholder_note(
+        self,
+        plot: object,
+        message: str,
+        *,
+        parent: QtWidgets.QWidget | None = None,
+        notes: list[_TrackSentence] | None = None,
+    ) -> None:
         """The empty or hidden sentence, wrapped inside the plotting area. D105.
 
         The label follows the ViewBox. It does not change the track layout.
+        ``parent`` is the widget the sentence is parented to. ``notes`` is the
+        list that keeps it. A sentence made for another target is not added to
+        the window's list, and its plot is not connected to the window's placer.
         """
 
-        label = _TrackSentence(message, self.tracks)
+        host = self.tracks if parent is None else parent
+        kept = self._placeholder_notes if notes is None else notes
+        label = _TrackSentence(message, host)
         label._track = plot
-        plot.vb.sigResized.connect(self._place_placeholder_notes)
-        self._placeholder_notes.append(label)
+        if kept is self._placeholder_notes:
+            plot.vb.sigResized.connect(self._place_placeholder_notes)
+        kept.append(label)
 
-    def _plotting_rect(self, plot: object) -> QtCore.QRect:
-        """The ViewBox, in the track widget's coordinates, after the layout has settled. D105."""
+    def _plotting_rect(self, plot: object, *, tracks: QtWidgets.QWidget | None = None) -> QtCore.QRect:
+        """The ViewBox, in the track widget's coordinates, after the layout has settled. D105.
 
+        ``tracks`` is the widget the ViewBox is mapped into. It defaults to the
+        live track widget.
+        """
+
+        host = self.tracks if tracks is None else tracks
         viewbox = plot.vb
         scene_rect = viewbox.parentItem().mapRectToScene(viewbox.geometry())
-        mapped = self.tracks.mapFromScene(scene_rect).boundingRect()
+        mapped = host.mapFromScene(scene_rect).boundingRect()
         left = math.ceil(mapped.left() - 1e-6)
         top = math.ceil(mapped.top() - 1e-6)
         right = math.floor(mapped.right() + 1e-6)
         bottom = math.floor(mapped.bottom() + 1e-6)
         return QtCore.QRect(left, top, max(right - left, 1), max(bottom - top, 1))
 
-    def _place_placeholder_notes(self, _viewbox: object = None) -> None:
-        """Put each sentence inside its ViewBox. Called again when that area changes size. D105."""
+    def _place_placeholder_notes(
+        self,
+        _viewbox: object = None,
+        *,
+        notes: list[_TrackSentence] | None = None,
+        tracks: QtWidgets.QWidget | None = None,
+    ) -> None:
+        """Put each sentence inside its ViewBox. Called again when that area changes size. D105.
 
-        for label in self._placeholder_notes:
-            rect = self._plotting_rect(label._track)
+        ``notes`` is the list to place. ``tracks`` is the widget those sentences
+        map into. Both default to the live list and the live track widget.
+        """
+
+        kept = self._placeholder_notes if notes is None else notes
+        host = self.tracks if tracks is None else tracks
+        for label in kept:
+            rect = self._plotting_rect(label._track, tracks=host)
             if rect.width() < 2 or rect.height() < 2:
                 continue
             label.setGeometry(rect)

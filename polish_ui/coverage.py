@@ -14,6 +14,8 @@ PaintColumn
     One column handed to the painter: header, colour, and rows.
 CoverageStrip
     The strip widget: header, drawing, legend, notes, and the context menu.
+    ``draw_header_band`` and ``draw_body`` paint the whole strip at a given
+    pixel height without changing the live cache, row count or widths.
 _Legend
     Four swatch rows at one fixed height. The tooltip is the full wording.
 """
@@ -301,6 +303,47 @@ class CoverageStrip(QtWidgets.QWidget):
             self._frame = (float(low), float(high))
         self.drawing.update()
 
+    def draw_header_band(self, height: int) -> QtGui.QImage:
+        """Column names at ``height`` pixels, across the whole strip. D104, D100.
+
+        Every column is at ``column_widths(count, COVERAGE_WIDTH)``. The live
+        strip's cached rows, row count and widths are not changed.
+        """
+
+        paints, widths = self._whole_strip_columns(max(self._row_count, 1))
+        width = max(sum(widths), 1)
+        image = QtGui.QImage(width, max(int(height), 1), QtGui.QImage.Format.Format_RGB888)
+        image.fill(QtGui.QColor("white"))
+        painter = QtGui.QPainter(image)
+        _paint_header_band(painter, paints, widths, image.height())
+        painter.end()
+        return image
+
+    def draw_body(
+        self,
+        height: int,
+        low: float | None = None,
+        high: float | None = None,
+    ) -> QtGui.QImage:
+        """The body at ``height`` pixels, with the frame for a depth range. D104.
+
+        Rows are computed with ``coverage_rows`` from this strip's sources.
+        Every column is at ``column_widths(count, COVERAGE_WIDTH)``. The live
+        strip's cached rows, row count and widths are not changed. ``low`` and
+        ``high`` are the framed depths, or none when there is no frame.
+        """
+
+        paints, widths = self._whole_strip_columns(max(int(height), 1))
+        image = _raster_columns(paints, widths, max(int(height), 1))
+        if low is None or high is None:
+            return image
+        painter = QtGui.QPainter(image)
+        top = self._depth_to_y_at(min(low, high), image.height())
+        bottom = self._depth_to_y_at(max(low, high), image.height())
+        _draw_depth_frame(painter, image.width(), (top, bottom))
+        painter.end()
+        return image
+
     def headers(self) -> tuple[str, ...]:
         """Column headers, left to right. D104."""
 
@@ -503,18 +546,29 @@ class CoverageStrip(QtWidgets.QWidget):
 
         if self._arrangement is None:
             return
-        paints: list[_Paint] = []
-        for column in self._arrangement.columns:
-            member_rows = tuple(self._cache[member.column_index] for member in column.members if member.column_index in self._cache)
-            names = tuple(member.mnemonic for member in column.members)
-            if not member_rows:
-                paints.append(_Paint(column.header, column.tooltip, column.kind, None, None, (), names))
-                continue
-            stacked = column.kind in ("other", "stack") or len(member_rows) > 1
-            rows = combine_rows(member_rows) if len(member_rows) > 1 else member_rows[0]
-            colour = STACK_COLOUR if stacked else curve_colour(column.members[0].family_id)
-            paints.append(_Paint(column.header, column.tooltip, column.kind, colour, rows, member_rows, names))
-        self._paints = paints
+        self._paints = _compose_paints(self._arrangement, self._cache)
+
+    def _whole_strip_columns(self, row_count: int) -> tuple[list[_Paint], list[int]]:
+        """Paints and whole-strip widths at ``row_count``. Live cache is not written. D104."""
+
+        if self._mode == "well" and self._arrangement is not None:
+            cache: dict[int, CoverageRows] = {}
+            for column in self._arrangement.columns:
+                for member in column.members:
+                    if member.column_index in cache:
+                        continue
+                    source = self._sources[member.column_index]
+                    cache[member.column_index] = coverage_rows(
+                        source.depths,
+                        source.values,
+                        source.statuses,
+                        source.summaries,
+                        row_count,
+                    )
+            paints = _compose_paints(self._arrangement, cache)
+        else:
+            paints = list(self._paints)
+        return paints, column_widths(len(paints), COVERAGE_WIDTH)
 
     def _paint_drawing(self, widget: QtWidgets.QWidget) -> None:
         image = self._raster()
@@ -522,33 +576,17 @@ class CoverageStrip(QtWidgets.QWidget):
         painter.drawImage(0, 0, image)
         frame = self.frame_y()
         if frame is not None:
-            pen = QtGui.QPen(QtGui.QColor(AXIS_COLOUR))
-            pen.setWidth(2)
-            painter.setPen(pen)
-            painter.setBrush(QtCore.Qt.BrushStyle.NoBrush)
-            top, bottom = frame
-            rect = QtCore.QRectF(1.0, top, max(widget.width() - 2.0, 1.0), max(bottom - top, 1.0))
-            painter.drawRect(rect)
+            _draw_depth_frame(painter, widget.width(), frame)
         painter.end()
 
     def _raster(self) -> QtGui.QImage:
-        height = max(self.drawing.height(), 1)
-        width = max(sum(self._widths), 1)
-        rgb = numpy.full((height, width, 3), 255, dtype=numpy.uint8)
-        cursor = 0
-        for paint, column_width in zip(self._paints, self._widths):
-            gutter = min(COVERAGE_GUTTER, column_width)
-            body_x = cursor + gutter
-            body_width = max(column_width - gutter, 0)
-            if paint.rows is not None:
-                _paint_gutter(rgb, paint.rows, cursor, gutter)
-                _paint_body(rgb, paint.rows, body_x, body_width, paint.colour)
-            if paint.kind == "empty":
-                _outline_empty_slot(rgb, body_x, body_width)
-            cursor += column_width
-        raw = numpy.ascontiguousarray(rgb)
-        image = QtGui.QImage(raw.data, width, height, width * 3, QtGui.QImage.Format.Format_RGB888)
-        return image.copy()
+        return _raster_columns(self._paints, self._widths, max(self.drawing.height(), 1))
+
+    def _depth_to_y_at(self, depth: float, height: int) -> float:
+        span = self._depth_bottom - self._depth_top
+        if span <= 0 or height <= 0:
+            return 0.0
+        return (depth - self._depth_top) / span * height
 
     def _hover_at(self, x: float, y: float) -> None:
         index = self._column_at(x)
@@ -606,11 +644,7 @@ class CoverageStrip(QtWidgets.QWidget):
         return self._depth_top + fraction * span
 
     def _depth_to_y(self, depth: float) -> float:
-        span = self._depth_bottom - self._depth_top
-        height = self.drawing.height()
-        if span <= 0 or height <= 0:
-            return 0.0
-        return (depth - self._depth_top) / span * height
+        return self._depth_to_y_at(depth, self.drawing.height())
 
     def _header_tooltip(self, x: float) -> str:
         index = self._column_at(x)
@@ -766,25 +800,7 @@ class _Header(QtWidgets.QWidget):
     def paintEvent(self, _event: QtGui.QPaintEvent) -> None:
         painter = QtGui.QPainter(self)
         painter.fillRect(self.rect(), QtGui.QColor("white"))
-        limit = COVERAGE_HEADER - 4
-        cursor = 0
-        for paint, width in zip(self._strip._paints, self._strip._widths):
-            painter.save()
-            empty = paint.kind == "empty"
-            font = painter.font()
-            font.setPointSize(8)
-            font.setItalic(empty)
-            painter.setFont(font)
-            painter.setPen(QtGui.QColor(EMPTY_SLOT_INK if empty else AXIS_COLOUR))
-            metrics = painter.fontMetrics()
-            painter.setClipRect(cursor, 0, width, COVERAGE_HEADER)
-            shown = metrics.elidedText(paint.header, QtCore.Qt.TextElideMode.ElideRight, limit)
-            painter.translate(cursor, COVERAGE_HEADER)
-            painter.rotate(-90)
-            flags = QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignVCenter
-            painter.drawText(QtCore.QRectF(2, 0, limit, width), flags, shown)
-            painter.restore()
-            cursor += width
+        _paint_header_band(painter, self._strip._paints, self._strip._widths, COVERAGE_HEADER)
         painter.end()
 
     def event(self, event: QtCore.QEvent) -> bool:
@@ -825,6 +841,85 @@ class _Drawing(QtWidgets.QWidget):
     def mousePressEvent(self, event: QtGui.QMouseEvent) -> None:
         if event.button() == QtCore.Qt.MouseButton.LeftButton:
             self._strip._click_at(event.position().y())
+
+
+def _compose_paints(arrangement: object, cache: dict[int, CoverageRows]) -> list[_Paint]:
+    """Turn one arrangement plus cached rows into paint columns. D104, UXC5."""
+
+    paints: list[_Paint] = []
+    for column in arrangement.columns:
+        member_rows = tuple(cache[member.column_index] for member in column.members if member.column_index in cache)
+        names = tuple(member.mnemonic for member in column.members)
+        if not member_rows:
+            paints.append(_Paint(column.header, column.tooltip, column.kind, None, None, (), names))
+            continue
+        stacked = column.kind in ("other", "stack") or len(member_rows) > 1
+        rows = combine_rows(member_rows) if len(member_rows) > 1 else member_rows[0]
+        colour = STACK_COLOUR if stacked else curve_colour(column.members[0].family_id)
+        paints.append(_Paint(column.header, column.tooltip, column.kind, colour, rows, member_rows, names))
+    return paints
+
+
+def _paint_header_band(
+    painter: QtGui.QPainter,
+    paints: list[_Paint],
+    widths: list[int],
+    height: int,
+) -> None:
+    """Rotated column titles across ``widths``. D104, D100."""
+
+    limit = height - 4
+    cursor = 0
+    for paint, width in zip(paints, widths):
+        painter.save()
+        empty = paint.kind == "empty"
+        font = painter.font()
+        font.setPointSize(8)
+        font.setItalic(empty)
+        painter.setFont(font)
+        painter.setPen(QtGui.QColor(EMPTY_SLOT_INK if empty else AXIS_COLOUR))
+        metrics = painter.fontMetrics()
+        painter.setClipRect(cursor, 0, width, height)
+        shown = metrics.elidedText(paint.header, QtCore.Qt.TextElideMode.ElideRight, limit)
+        painter.translate(cursor, height)
+        painter.rotate(-90)
+        flags = QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignVCenter
+        painter.drawText(QtCore.QRectF(2, 0, limit, width), flags, shown)
+        painter.restore()
+        cursor += width
+
+
+def _raster_columns(paints: list[_Paint], widths: list[int], height: int) -> QtGui.QImage:
+    """The coverage rows as one image. D104."""
+
+    width = max(sum(widths), 1)
+    rgb = numpy.full((height, width, 3), 255, dtype=numpy.uint8)
+    cursor = 0
+    for paint, column_width in zip(paints, widths):
+        gutter = min(COVERAGE_GUTTER, column_width)
+        body_x = cursor + gutter
+        body_width = max(column_width - gutter, 0)
+        if paint.rows is not None:
+            _paint_gutter(rgb, paint.rows, cursor, gutter)
+            _paint_body(rgb, paint.rows, body_x, body_width, paint.colour)
+        if paint.kind == "empty":
+            _outline_empty_slot(rgb, body_x, body_width)
+        cursor += column_width
+    raw = numpy.ascontiguousarray(rgb)
+    image = QtGui.QImage(raw.data, width, height, width * 3, QtGui.QImage.Format.Format_RGB888)
+    return image.copy()
+
+
+def _draw_depth_frame(painter: QtGui.QPainter, width: int, frame: tuple[float, float]) -> None:
+    """The 2 px frame of the depth range the tracks show. D104."""
+
+    pen = QtGui.QPen(QtGui.QColor(AXIS_COLOUR))
+    pen.setWidth(2)
+    painter.setPen(pen)
+    painter.setBrush(QtCore.Qt.BrushStyle.NoBrush)
+    top, bottom = frame
+    rect = QtCore.QRectF(1.0, top, max(width - 2.0, 1.0), max(bottom - top, 1.0))
+    painter.drawRect(rect)
 
 
 def _ink(label: QtWidgets.QLabel, *, fill: bool) -> None:
