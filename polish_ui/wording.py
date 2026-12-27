@@ -302,6 +302,7 @@ CURVE_HIDDEN = "This curve is hidden."
 EMPTY_SLOT_IS_NOT_OUTSIDE = (
     "An empty slot has a grey italic header and a light grey outline. That is not outside the logged interval."
 )
+INVALID_VALUE_MARK = "An x mark is an invalid value."
 NO_DECISION_FOR_CURVE = "No decision recorded for this curve."
 NO_DECISION_FOR_ITEM = "No decision recorded for this item yet."
 NO_SESSION_OPEN = "No session is open for this file, so no decision can be recorded."
@@ -404,7 +405,7 @@ def trace_step_codes(table: str, entry: str, rule: str, applied: bool) -> str:
 REVIEW_NONE = "Nothing to review yet."
 REVIEW_DONE = "Review completed: every item has a disposition."
 EXPORT_PERMITTED = "Export permitted."
-EXPORT_PROFILE_READ_ONLY = "Read-only review: report and session file. No data values are written."
+EXPORT_PROFILE_READ_ONLY = "Read-only review: report, QC images and session file. No data values are written."
 ACTIVE_DATASET_SOURCE = "The source file. No derived dataset exists yet."
 NO_TRANSFORMATIONS = "None - no values have been altered."
 STALE_ANSWER = "Recorded under older rules. Record it again."
@@ -462,6 +463,52 @@ def write_failed(names: tuple[str, ...]) -> str:
     if not names:
         return "The review files could not be written."
     return "The review files could not be written. Already replaced: " + ", ".join(names) + "."
+
+
+QC_IMAGE_FAILED = "The QC image could not be drawn. Nothing was written."
+QC_HEADER_NOTICE = "POLISH QC image - read-only review. No values have been altered."
+
+
+def interval_image_checkbox(top: float, bottom: float, unit: str) -> str:
+    """The export-review checkbox for the range on screen. D109, D100."""
+
+    return f"Also write an image of the range on screen: {top:.2f} to {bottom:.2f} {unit}"
+
+
+def qc_header_lines(
+    *,
+    file_name: str,
+    sha256: str,
+    version: str,
+    written_at: object,
+    top: float,
+    bottom: float,
+    unit: str,
+    full_well: bool,
+    well_top: float,
+    well_bottom: float,
+) -> tuple[str, ...]:
+    """The lines printed on the QC image header. File names only. D109, D100, D17."""
+
+    stamp = written_at
+    offset = stamp.strftime("%z")
+    if len(offset) == 5:
+        offset = f"{offset[:3]}:{offset[3:]}"
+    when = stamp.strftime("%Y-%m-%d %H:%M")
+    lines = [
+        QC_HEADER_NOTICE,
+        f"File: {file_name}",
+        f"SHA-256: {sha256}",
+        f"POLISH {version}, written {when} {offset}",
+    ]
+    if full_well:
+        lines.append(f"Interval: full well, {top:.2f} to {bottom:.2f} {unit}")
+    else:
+        lines.append(f"Interval: {top:.2f} to {bottom:.2f} {unit}, chosen on screen")
+        lines.append(
+            f"Coverage strip: full well, {well_top:.2f} to {well_bottom:.2f} {unit}. The frame marks the interval."
+        )
+    return tuple(lines)
 
 
 def confirm_write(names: tuple[str, ...], replacing: tuple[str, ...], folder: str) -> str:

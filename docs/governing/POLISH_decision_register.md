@@ -1,4 +1,4 @@
-# POLISH — Decision Register (D1–D108)
+# POLISH — Decision Register (D1–D109)
 
 **Compiled 13 September 2026. Revision 2** — external review folded in.
 Companion document to the four-pass review.
@@ -238,7 +238,7 @@ narrow to hold it. A reviewer should weight scepticism accordingly.
 |---|---|---|---|
 | D93 | Stage 3 reads a THIS_ITEM unit choice recorded on its unit question, the same way Stage 2 reads a THIS_ITEM mapping. Only a unit the file's spelling lists as a candidate can be chosen. A recorded choice that no longer matches the file is reported, not applied. Amendment (P13k, 20 Nov 2026): a unit may also be chosen when it is absent, empty or unknown and the curve has a family, from that family's canonical units. A curve with no family lists none (Claude's call, approved by the owner by sending P13k, 20 Nov 2026). | AC | NEW — owner AC, 23 Oct 2026. |
 | D94 | Stage 2 reads a recorded pass choice, for this well or saved for all wells, and records it as that family's default pass. Every pass stays preserved. A recorded choice whose pass is no longer present is reported, not applied. | AC | NEW — owner AC, 23 Oct 2026. |
-| D95 | The describe report and command (P16) are built before P14 and P15. This version runs Stages 0-4 with no decisions, reads no session, and shows every question as open. Session, staleness and batch sections are added after P15 (P16b). The human report is Markdown. | AC | NEW — owner AC, 23 Oct 2026. AMENDED by P22: decisions, deferrals, session and export sections are in the review report (polish-review/1), written at export. The describe report stays as it is. |
+| D95 | The describe report and command (P16) are built before P14 and P15. This version runs Stages 0-4 with no decisions, reads no session, and shows every question as open. Session, staleness and batch sections are added after P15 (P16b). The human report is Markdown. | AC | NEW — owner AC, 23 Oct 2026. AMENDED by P22: decisions, deferrals, session and export sections are in the review report (polish-review/1), written at export. The describe report stays as it is. AMENDED by P22b: the review report is polish-review/2 and lists the QC images. |
 
 ## 16. Added 28 October 2026 (owner)
 
@@ -295,7 +295,7 @@ narrow to hold it. A reviewer should weight scepticism accordingly.
 
 | ID | Decision | Source | Status |
 |---|---|---|---|
-| D107 | Read-only release outputs (OD-27). The read-only export writes the review report (Markdown + JSON), built from the run the window shows with the session's decisions applied, and a copy of the session file. The report names files, not folders. QC images are PNG for now (PDF later), of the full well or of an interval the user chooses (P22b). The export review is a summary in the reserved strip and a full review in a third tab of the queue region. The describe report and command stay decision-free. | AC | NEW - owner AC, 20 Dec 2026. |
+| D107 | Read-only release outputs (OD-27). The read-only export writes the review report (Markdown + JSON), built from the run the window shows with the session's decisions applied, and a copy of the session file. The report names files, not folders. QC images are PNG for now (PDF later), of the full well or of an interval the user chooses (P22b). The export review is a summary in the reserved strip and a full review in a third tab of the queue region. The describe report and command stay decision-free. | AC | NEW - owner AC, 20 Dec 2026. AMENDED by P22b: D109 says which QC images are written. |
 
 ## 25. Added 25 December 2026 (P22c)
 
@@ -303,7 +303,13 @@ narrow to hold it. A reviewer should weight scepticism accordingly.
 |---|---|---|---|
 | D108 | The depth index is not range-validated. Depth Axis checks it, so Stage 4 records it as CHECKED_BY_DEPTH_AXIS (a new, appended state) and raises no item for it. A well no longer needs an acknowledgement for its depth curve before export. | AC | NEW - owner AC, 25 Dec 2026. |
 
-*(Register ends at D108. See the Count section below for verified tallies. The
+## 26. Added 27 December 2026 (P22b)
+
+| ID | Decision | Source | Status |
+|---|---|---|---|
+| D109 | QC images (OD-27, P22b). Written only by the read-only export, when export is permitted. Every export writes a full-well image; a checkbox in the export review also writes the range on screen. Each image shows what the window shows (the coverage strip, the depth column and the tracks shown, with their titles and units), each curve at its full value range, with the file name, input SHA-256, POLISH version, date and time, interval and a legend printed on it, and no folder path. PNG, fixed size, legible in greyscale. The review report (polish-review/2) lists each image with its SHA-256. | AC | NEW - owner AC, 27 Dec 2026. |
+
+*(Register ends at D109. See the Count section below for verified tallies. The
 "44 decisions" figure in the four-pass review was an estimate stated as a count
 and is wrong.)*
 
@@ -315,7 +321,7 @@ Verified by parsing this document, not estimated.
 
 | | Count |
 |---|---|
-| **Total register entries** | **108** (D1–D108, continuous, plus struck D20a) |
+| **Total register entries** | **109** (D1–D109, continuous, plus struck D20a) |
 | Decisions made during the project week | 82 |
 | Added by the internal four-pass review | 2 (D41, D42) |
 | Added by external review | 4 (D85–D88) |
@@ -326,7 +332,7 @@ Verified by parsing this document, not estimated.
 | Source | Count |
 |---|---|
 | DESIGN — Claude's proposals, unchallenged | 58 |
-| AC — project owner | 36 |
+| AC — project owner | 37 |
 | DAD — domain expert | 7 |
 | REVIEW — external review | 4 |
 | REPO — verified in code | 3 |
@@ -337,7 +343,7 @@ Verified by parsing this document, not estimated.
 |---|---|
 | — not flagged | 55 |
 | REVISE | 14 |
-| NEW | 26 |
+| NEW | 27 |
 | RESOLVED | 7 |
 | OPEN | 2 |
 | PARTIAL | 3 |
@@ -347,7 +353,7 @@ Verified by parsing this document, not estimated.
 
 Counts parsed from the table rows, not tallied by hand. All three CONFLICT rows
 from revision 1 are now RESOLVED, plus D8. D12 Part Two is RESOLVED (CLOSED 23 Sept).
-D13 and D67 are RESOLVED from the domain-expert follow-up (16 Sept). D89 is NEW. D90 is NEW. D91 is NEW. D92 is NEW. D93 is NEW. D94 is NEW. D95 is NEW. D96 is NEW. D97 is NEW. D98 is NEW. D99 is NEW. D100 is NEW. D101 is NEW. D102 is NEW. D103 is NEW. D104 is NEW. D105 is NEW. D106 is NEW. D107 is NEW. D108 is NEW.
+D13 and D67 are RESOLVED from the domain-expert follow-up (16 Sept). D89 is NEW. D90 is NEW. D91 is NEW. D92 is NEW. D93 is NEW. D94 is NEW. D95 is NEW. D96 is NEW. D97 is NEW. D98 is NEW. D99 is NEW. D100 is NEW. D101 is NEW. D102 is NEW. D103 is NEW. D104 is NEW. D105 is NEW. D106 is NEW. D107 is NEW. D108 is NEW. D109 is NEW.
 D20a is struck and excluded from these counts.
 
 ### Findings

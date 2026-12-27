@@ -139,7 +139,7 @@ def test_build_review_records_decisions_and_hides_folder_paths(tmp_path: Path):
     report, _records = _review_of(run, tables)
     document = report.document
     jsonschema.validate(document, _schema())
-    assert document["schema_version"] == "polish-review/1"
+    assert document["schema_version"] == "polish-review/2"
     assert document["notice"] == REVIEW_NOTICE
     null_rows = [finding for finding in _findings(document) if finding["id"] == null_question.id]
     assert len(null_rows) == 1

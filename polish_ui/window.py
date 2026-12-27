@@ -26,6 +26,7 @@ those marks. After a record, focus returns to the findings list.
 
 from __future__ import annotations
 
+import datetime
 import math
 from dataclasses import dataclass
 from pathlib import Path
@@ -34,11 +35,13 @@ import numpy
 import pyqtgraph
 from PySide6 import QtCore, QtGui, QtWidgets
 
+import polish
 from polish.decisions import Session, session_path
 from polish.model.states import BlockType, CurveRole, IssueDisposition, SampleStatus, StageStatus, UserAction
 from polish.model.words import words
 from polish.provenance.describe import OutputRefused
-from polish.provenance.review import ReviewWriteFailed, build_review, planned_review_files, write_review
+from polish.provenance.review import ReviewImage, ReviewWriteFailed, build_review, planned_review_files, write_review
+from polish_ui.qc_image import QcImageFailed, render_qc_image
 from polish.render import hit_test
 from polish.tables.loader import load_shipped_tables
 from polish_ui import wording
@@ -776,6 +779,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tabs.setDocumentMode(True)
         self.export_panel = ExportReviewPanel()
         self.export_panel.write_requested.connect(self._write_review)
+        self.export_panel.interval_box.toggled.connect(self._interval_box_changed)
         self.export_panel.rerun_requested.connect(self.rerun)
         self.export_panel.go_to_items_requested.connect(self._go_to_review_items)
         self.tabs.addTab(self.queue, "Findings (0)")
@@ -989,6 +993,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tabs.setCurrentIndex(0)
         self.queue.set_form_enabled(False, _LOAD_REASON)
         self._show_review_none()
+        self.export_panel.reset_interval_box()
 
     def show_result(self, result: LoadResult) -> None:
         """Fill every region from one load. No state is carried over from the previous file."""
@@ -1033,7 +1038,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self._paint_view()
         self.queue.tree.setFocus()
         self.statusBar().clearMessage()
+        self.export_panel.reset_interval_box()
         self._refresh_review()
+        self._update_interval_box()
 
     def _statuses(self, result: LoadResult) -> dict[int, StageStatus]:
         statuses = {number: StageStatus.NOT_RUN for number, _name in STAGES}
@@ -2101,13 +2108,105 @@ class MainWindow(QtWidgets.QMainWindow):
         source = Path(self._result.path)
         return source.with_name(source.stem + ".polish-review.md")
 
+    def _planned_images(self) -> tuple[ReviewImage, ...]:
+        """Placeholder image records used only to name the files a write would create. D109."""
+
+        images = [ReviewImage(b"", 1, 1, 0.0, 0.0, "", True, ())]
+        box = self.export_panel.interval_box
+        if box.isChecked() and box.isEnabled():
+            images.append(ReviewImage(b"", 1, 1, 0.0, 0.0, "", False, ()))
+        return tuple(images)
+
+    def _view_depths(self) -> tuple[float, float] | None:
+        """The depth range the tracks currently show, or none. D105, UXC5."""
+
+        if not self._plots:
+            return None
+        rect = self._plots[0][0].getViewBox().viewRect()
+        return float(min(rect.top(), rect.bottom())), float(max(rect.top(), rect.bottom()))
+
+    def _median_spacing(self) -> float | None:
+        """Median sample spacing of the open well, or none. D109."""
+
+        run = None if self._result is None else self._result.run
+        if run is None or run.ingest.dataset is None:
+            return None
+        depths = numpy.asarray(run.ingest.dataset.grid.values, dtype=float)
+        if len(depths) < 2:
+            return None
+        return float(numpy.median(numpy.diff(depths)))
+
+    def _shows_less_than_full_well(self) -> bool:
+        """True when the view starts or ends more than one median spacing inside the well. D109."""
+
+        if not self._plots:
+            return False
+        view = self._view_depths()
+        spacing = self._median_spacing()
+        run = None if self._result is None else self._result.run
+        if view is None or spacing is None or run is None or run.ingest.dataset is None:
+            return False
+        depths = run.ingest.dataset.grid.values
+        well_low = float(min(depths))
+        well_high = float(max(depths))
+        return view[0] > well_low + spacing or view[1] < well_high - spacing
+
+    def _depth_unit_text(self) -> str:
+        run = None if self._result is None else self._result.run
+        if run is None or run.ingest.dataset is None:
+            return ""
+        unit = run.ingest.dataset.grid.unit
+        return unit if unit else "no unit"
+
+    def _update_interval_box(self) -> None:
+        """Enable the interval checkbox only when the tracks show less than the full well. D109."""
+
+        if not hasattr(self, "export_panel"):
+            return
+        view = self._view_depths()
+        unit = self._depth_unit_text()
+        if view is None:
+            self.export_panel.set_interval_box(
+                enabled=False,
+                text=wording.interval_image_checkbox(0.0, 0.0, unit),
+                uncheck=True,
+            )
+            return
+        text = wording.interval_image_checkbox(view[0], view[1], unit)
+        enabled = self._shows_less_than_full_well()
+        self.export_panel.set_interval_box(enabled=enabled, text=text, uncheck=not enabled)
+
+    def _interval_box_changed(self, _checked: bool) -> None:
+        """The file list follows the checkbox. The review list is not rebuilt. D109."""
+
+        self.export_panel.set_file_names(self._planned_names())
+
+    def _draw_review_images(self, report_path: Path | str) -> tuple[ReviewImage, ...]:
+        """Draw the full-well image, and the interval image when the checkbox is checked. D109."""
+
+        run = None if self._result is None else self._result.run
+        if run is None or run.ingest.dataset is None:
+            raise QcImageFailed(wording.QC_IMAGE_FAILED)
+        depths = run.ingest.dataset.grid.values
+        well = (float(min(depths)), float(max(depths)))
+        written_at = datetime.datetime.now().astimezone()
+        images = [render_qc_image(self, well, written_at=written_at, version=polish.__version__)]
+        box = self.export_panel.interval_box
+        if box.isChecked() and box.isEnabled():
+            view = self._view_depths()
+            if view is None:
+                raise QcImageFailed(wording.QC_IMAGE_FAILED)
+            images.append(render_qc_image(self, view, written_at=written_at, version=polish.__version__))
+        return tuple(images)
+
     def _planned_names(self) -> tuple[str, ...]:
         suggested = self._suggested_review_path()
         if suggested is None or self._result is None:
             return ()
         stored = session_path(Path(self._result.path))
         session_file = stored if stored.is_file() else None
-        return tuple(path.name for path in planned_review_files(suggested, session_file))
+        images = self._planned_images()
+        return tuple(path.name for path in planned_review_files(suggested, session_file, images=images))
 
     def _show_review_none(self) -> None:
         """No run: nothing to review, and Write stays disabled. UXC10."""
@@ -2122,6 +2221,7 @@ class MainWindow(QtWidgets.QMainWindow):
             messages = tuple(item.message for item in self._result.partial.findings)
         self.export_panel.show_none(messages)
         self.export_panel.write_button.setEnabled(False)
+        self.export_panel.reset_interval_box()
 
     def _refresh_review(self) -> None:
         """Refresh the strip and the tab from the run and the session a decision would use. UXC10, D102."""
@@ -2188,7 +2288,8 @@ class MainWindow(QtWidgets.QMainWindow):
         source = Path(self._result.path)
         stored = session_path(source)
         session_file = stored if stored.is_file() else None
-        targets = planned_review_files(chosen, session_file)
+        images = self._planned_images()
+        targets = planned_review_files(chosen, session_file, images=images)
         input_path = source.resolve()
         live = stored.resolve()
         named = Path(chosen).resolve()
@@ -2204,14 +2305,21 @@ class MainWindow(QtWidgets.QMainWindow):
         folder = str(Path(chosen).resolve().parent)
         if not self._confirm_review_write(names, replacing, folder):
             return
+        try:
+            drawn = self._draw_review_images(chosen)
+        except QcImageFailed:
+            self.statusBar().showMessage(wording.QC_IMAGE_FAILED)
+            return
         report = build_review(
             self._result.run,
             session,
             state.records,
             local_tables_directory=self._tables,
+            images=drawn,
+            report_path=chosen,
         )
         try:
-            written = write_review(report, source, session_file, chosen, overwrite=True)
+            written = write_review(report, source, session_file, chosen, overwrite=True, images=drawn)
         except OutputRefused as exc:
             self.statusBar().showMessage(str(exc))
             return
@@ -2369,9 +2477,15 @@ class MainWindow(QtWidgets.QMainWindow):
     def _on_track_range(self, *_args: object) -> None:
         if not self._plots:
             self.coverage.set_shown_depths(None)
+            self._update_interval_box()
+            if hasattr(self, "export_panel"):
+                self.export_panel.set_file_names(self._planned_names())
             return
         rect = self._plots[0][0].getViewBox().viewRect()
         self.coverage.set_shown_depths(float(min(rect.top(), rect.bottom())), float(max(rect.top(), rect.bottom())))
+        self._update_interval_box()
+        if hasattr(self, "export_panel"):
+            self.export_panel.set_file_names(self._planned_names())
 
     def _retitle_tabs(self, *_args: object) -> None:
         """Keep both tab counts visible, including zero. D106."""

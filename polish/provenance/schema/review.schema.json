@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "polish-review/1",
+  "$id": "polish-review/2",
   "title": "POLISH review report",
   "type": "object",
   "additionalProperties": false,
@@ -28,11 +28,12 @@
     "local_tables",
     "not_available_from_the_engine",
     "session",
-    "export"
+    "export",
+    "qc_images"
   ],
   "properties": {
     "schema_version": {
-      "const": "polish-review/1"
+      "const": "polish-review/2"
     },
     "result": {
       "type": "string",
@@ -156,6 +157,12 @@
     },
     "export": {
       "$ref": "#/$defs/export"
+    },
+    "qc_images": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/qc_image"
+      }
     }
   },
   "$defs": {
@@ -1466,6 +1473,82 @@
           "type": "array",
           "items": {
             "type": "string"
+          }
+        }
+      }
+    },
+    "qc_image": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "sha256",
+        "interval",
+        "width",
+        "height",
+        "tracks"
+      ],
+      "properties": {
+        "file": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "interval": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "top",
+            "bottom",
+            "unit",
+            "full_well"
+          ],
+          "properties": {
+            "top": {
+              "type": "number"
+            },
+            "bottom": {
+              "type": "number"
+            },
+            "unit": {
+              "type": "string"
+            },
+            "full_well": {
+              "type": "boolean"
+            }
+          }
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "tracks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "header",
+              "column"
+            ],
+            "properties": {
+              "header": {
+                "type": "string"
+              },
+              "column": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            }
           }
         }
       }

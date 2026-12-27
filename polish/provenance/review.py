@@ -1,6 +1,6 @@
 """Review report: the run the window shows, with the session's decisions applied.
 
-D95 as amended, D79, D86, D100, D102 as amended, D17, D19, D14, UXC2, UXC10.
+D95 as amended, D79, D86, D100, D102 as amended, D17, D19, D14, D109, UXC2, UXC10.
 
 Structure
 ---------
@@ -64,7 +64,7 @@ from polish.provenance.describe import (
 )
 from polish.tables.loader import default_local_tables_directory
 
-SCHEMA_VERSION = "polish-review/1"
+SCHEMA_VERSION = "polish-review/2"
 REVIEW_NOTICE = "This report shows POLISH's reading with the decisions in the session applied."
 NO_PASS_CHOICE = "No pass choice applies to this file."
 
@@ -84,6 +84,24 @@ class ReviewWriteFailed(Exception):
     def __init__(self, message: str, replaced: tuple[Path, ...] = ()) -> None:
         super().__init__(message)
         self.replaced = replaced
+
+
+@dataclass(frozen=True)
+class ReviewImage:
+    """One QC image for the review report. The engine holds no Qt. D109, D17.
+
+    ``png`` is the PNG bytes. ``tracks`` is each track's header and column,
+    in order, with None for an empty or hidden slot.
+    """
+
+    png: bytes
+    width: int
+    height: int
+    top: float
+    bottom: float
+    depth_unit: str
+    full_well: bool
+    tracks: tuple[tuple[str, int | None], ...]
 
 
 @dataclass(frozen=True)
@@ -151,18 +169,33 @@ def review_permission(session: Session, records: tuple[DependencyRecord, ...]) -
     return export_permission(findings, records)
 
 
+def qc_image_path(report_path: Path | str, *, full_well: bool) -> Path:
+    """The QC image path beside the review Markdown. D109, D19.
+
+    ``full_well`` chooses ``<report stem>.qc-full-well.png`` or
+    ``<report stem>.qc-interval.png``.
+    """
+
+    markdown_path = _markdown_path(Path(report_path))
+    suffix = ".qc-full-well.png" if full_well else ".qc-interval.png"
+    return markdown_path.with_name(markdown_path.stem + suffix)
+
+
 def build_review(
     run: WellRun,
     session: Session,
     records: tuple[DependencyRecord, ...],
     *,
     local_tables_directory: Path | None = None,
+    images: tuple[ReviewImage, ...] = (),
+    report_path: Path | str | None = None,
 ) -> ReviewReport:
-    """Build the review report from the run's own results. D95, D79, D96, D100, D102.
+    """Build the review report from the run's own results. D95, D79, D96, D100, D102, D109.
 
     Reuses describe's assembly of the stage results. Findings, refusals and
     the result line come from ``session.findings``. File names replace folder
-    paths. Does not write.
+    paths. Does not write. ``images`` and ``report_path`` name the QC images
+    in the report. With no images, ``qc_images`` is an empty list.
     """
 
     if not isinstance(run, WellRun):
@@ -171,6 +204,10 @@ def build_review(
         raise TypeError("session must be a Session.")
     if type(records) is not tuple or any(not isinstance(item, DependencyRecord) for item in records):
         raise TypeError("records must be a tuple of DependencyRecord.")
+    if type(images) is not tuple or any(not isinstance(item, ReviewImage) for item in images):
+        raise TypeError("images must be a tuple of ReviewImage.")
+    if images and report_path is None:
+        raise TypeError("report_path is required when images are given.")
     tables = local_tables_directory if local_tables_directory is not None else default_local_tables_directory()
     assembled = _assemble(
         run.ingest,
@@ -221,19 +258,24 @@ def build_review(
     document["prefix_strips"] = _strip_rows(run, names)
     document["session"] = _session_identity(session)
     document["export"] = {"allowed": permission.allowed, "reasons": list(permission.reasons)}
+    document["qc_images"] = _qc_image_rows(images, report_path)
     return ReviewReport(document)
 
 
 def planned_review_files(
     report_path: Path | str,
     session_file: Path | str | None,
+    *,
+    images: tuple[ReviewImage, ...] = (),
 ) -> tuple[Path, ...]:
-    """The Markdown, JSON, and session-copy paths ``write_review`` would write. D19, D95."""
+    """The Markdown, JSON, session-copy and QC image paths ``write_review`` would write. D19, D95, D109."""
 
     markdown_path = _markdown_path(Path(report_path))
     files = [markdown_path, markdown_path.with_suffix(".json")]
     if session_file is not None:
         files.append(markdown_path.with_name(markdown_path.stem + ".session.json"))
+    for image in images:
+        files.append(qc_image_path(markdown_path, full_well=image.full_well))
     return tuple(files)
 
 
@@ -244,23 +286,28 @@ def write_review(
     report_path: Path | str,
     *,
     overwrite: bool = False,
+    images: tuple[ReviewImage, ...] = (),
 ) -> tuple[Path, ...]:
-    """Write the Markdown, the JSON, and a session copy. D17, D19, D83, D95.
+    """Write the Markdown, the JSON, a session copy, and any QC images. D17, D19, D83, D95, D109.
 
     ``report_path`` is the Markdown file the user named. ``.md`` is added
     unless the name already ends in ``.md``. The JSON is written beside it.
     When ``session_file`` is not None, a byte-for-byte copy is written as
-    ``<report stem>.session.json``. A target that is the input or the live
+    ``<report stem>.session.json``. Each image is written under the name
+    ``qc_image_path`` gives. A target that is the input or the live
     session file is refused. An existing target is refused unless
     ``overwrite``. Every file is written to a temporary name first, then
     replaced. A failed temporary write changes no target. A later replace
-    failure names the files already replaced.
+    failure names the files already replaced. With no images, the files
+    written are the same as before this row.
     """
 
     if not isinstance(report, ReviewReport):
         raise TypeError("report must be a ReviewReport")
     if type(overwrite) is not bool:
         raise TypeError("overwrite must be a bool")
+    if type(images) is not tuple or any(not isinstance(item, ReviewImage) for item in images):
+        raise TypeError("images must be a tuple of ReviewImage.")
     input_path = Path(source).resolve()
     live_session = session_path(Path(source)).resolve()
     markdown_path = _markdown_path(Path(report_path))
@@ -274,6 +321,8 @@ def write_review(
         session_source = Path(session_file)
         session_copy = markdown_path.with_name(markdown_path.stem + ".session.json")
         targets.append((session_copy, session_source.read_bytes()))
+    for image in images:
+        targets.append((qc_image_path(markdown_path, full_well=image.full_well), image.png))
     named = Path(report_path).resolve()
     resolved = [(path.resolve(), payload) for path, payload in targets]
     protected = ((input_path, "the input file"), (live_session, "the live session file"))
@@ -538,6 +587,7 @@ def _markdown(document: dict[str, object]) -> str:
     _deferred_section(lines, document)
     _session_section(lines, document)
     _export_section(lines, document)
+    _qc_images_section(lines, document)
     _version_section(lines, document)
     _unverified_section(lines, document)
     _tables_section(lines, document)
@@ -664,17 +714,17 @@ def _decision_line(finding: dict[str, object]) -> str:
     if decision is None:
         return str(disposition)
     recorded = "Applied" if decision["recorded_by"] == "All-wells default" else "Recorded"
-    action = decision["action_words"] if decision["action_words"] else disposition
-    parts = [str(action), str(decision["scope_words"]), f"{recorded} {decision['time']}"]
-    if decision["chosen_option"]:
-        parts.append(f"option {decision['chosen_option']}")
     if decision["action"] == "MAP_EXPLICITLY":
-        if decision["family_id"]:
-            parts.append(str(decision["family_id"]))
-        if decision["role"]:
-            parts.append(words(CurveRole(str(decision["role"]))))
+        role_words = words(CurveRole(str(decision["role"]))) if decision["role"] else ""
+        first = f"Mapped explicitly to {decision['family_id']}, {role_words}"
         if decision["user_label"]:
-            parts.append(str(decision["user_label"]))
+            first = f"{first}, label {decision['user_label']}"
+        parts = [first, str(decision["scope_words"]), f"{recorded} {decision['time']}"]
+    else:
+        action = decision["action_words"] if decision["action_words"] else disposition
+        parts = [str(action), str(decision["scope_words"]), f"{recorded} {decision['time']}"]
+        if decision["chosen_option"]:
+            parts.append(f"option {decision['chosen_option']}")
     if decision["reason"]:
         parts.append(str(decision["reason"]))
     parts.append(f"({decision['decision_id']})")
@@ -736,6 +786,54 @@ def _export_section(lines: list[str], document: dict[str, object]) -> None:
             lines.append("Export is blocked until this is corrected: 1 reason.")
         else:
             lines.append(f"Export is blocked until this is corrected: {count} reasons.")
+    lines.append("")
+
+
+def _qc_image_rows(
+    images: tuple[ReviewImage, ...],
+    report_path: Path | str | None,
+) -> list[dict[str, object]]:
+    """The qc_images list. File names, not folders. D109, D95."""
+
+    rows: list[dict[str, object]] = []
+    for image in images:
+        name = qc_image_path(report_path, full_well=image.full_well).name
+        rows.append(
+            {
+                "file": name,
+                "sha256": hashlib.sha256(image.png).hexdigest(),
+                "interval": {
+                    "top": image.top,
+                    "bottom": image.bottom,
+                    "unit": image.depth_unit,
+                    "full_well": image.full_well,
+                },
+                "width": image.width,
+                "height": image.height,
+                "tracks": [{"header": header, "column": column} for header, column in image.tracks],
+            }
+        )
+    return rows
+
+
+def _qc_images_section(lines: list[str], document: dict[str, object]) -> None:
+    """Name each QC image with its SHA-256, interval, and an angle-bracket link. D109, D95."""
+
+    lines.append("## QC images")
+    images = document["qc_images"]
+    if not images:
+        lines.append("No QC image was written.")
+        lines.append("")
+        return
+    for item in images:
+        interval = item["interval"]
+        kind = "full well" if interval["full_well"] else "chosen on screen"
+        lines.append(
+            f"- {item['file']}: SHA-256 {item['sha256']}. "
+            f"Interval: {kind}, {interval['top']:.2f} to {interval['bottom']:.2f} {interval['unit']}."
+        )
+        alt = "QC image, full well" if interval["full_well"] else "QC image, chosen on screen"
+        lines.append(f"![{alt}](<{item['file']}>)")
     lines.append("")
 
 

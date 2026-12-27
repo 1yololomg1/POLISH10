@@ -39,21 +39,74 @@ class ExportReviewPanel(QtWidgets.QWidget):
         self.write_button = QtWidgets.QPushButton(wording.WRITE_REVIEW)
         self.write_button.setEnabled(False)
         self.write_button.clicked.connect(self.write_requested.emit)
+        self.interval_box = QtWidgets.QCheckBox(wording.interval_image_checkbox(0.0, 0.0, ""))
+        self.interval_box.setChecked(False)
+        self.interval_box.setEnabled(False)
+        write_row = QtWidgets.QWidget()
+        write_layout = QtWidgets.QHBoxLayout(write_row)
+        write_layout.setContentsMargins(8, 0, 8, 4)
+        write_layout.addWidget(self.interval_box, 1)
+        write_layout.addWidget(self.write_button)
         outer = QtWidgets.QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.addWidget(scroll, 1)
-        outer.addWidget(self.write_button)
+        outer.addWidget(write_row)
+        self._file_labels: list[QtWidgets.QLabel] = []
         self.show_none()
 
     def show_none(self, stage0_messages: tuple[str, ...] = ()) -> None:
         """No run: nothing to review. Write stays disabled. UXC10."""
 
         self._clear()
+        self._file_labels = []
         self._add_text(wording.REVIEW_NONE)
         for message in stage0_messages:
             self._add_text(message)
         self._layout.addStretch(1)
         self.write_button.setEnabled(False)
+        self.reset_interval_box()
+
+    def reset_interval_box(self) -> None:
+        """Unchecked and disabled until the tracks show less than the full well. D109."""
+
+        self.interval_box.setChecked(False)
+        self.interval_box.setEnabled(False)
+
+    def set_interval_box(self, *, enabled: bool, text: str, uncheck: bool = False) -> None:
+        """Update the interval checkbox without rebuilding the review list. D109."""
+
+        self.interval_box.setText(text)
+        self.interval_box.setEnabled(enabled)
+        if uncheck or not enabled:
+            self.interval_box.setChecked(False)
+
+    def set_file_names(self, file_names: tuple[str, ...]) -> None:
+        """Replace the file-name labels under Files that will be written. D109, UXC10."""
+
+        heading_shown = any(label.text() == wording.HEADING_FILES for label in self._body.findChildren(QtWidgets.QLabel))
+        if not heading_shown:
+            return
+        for label in self._file_labels:
+            self._layout.removeWidget(label)
+            label.hide()
+            label.setParent(None)
+            label.deleteLater()
+        self._file_labels = []
+        stretch = None
+        if self._layout.count():
+            item = self._layout.itemAt(self._layout.count() - 1)
+            if item is not None and item.spacerItem() is not None:
+                stretch = self._layout.takeAt(self._layout.count() - 1)
+        for name in file_names:
+            label = QtWidgets.QLabel(name)
+            label.setWordWrap(True)
+            label.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
+            self._layout.addWidget(label)
+            self._file_labels.append(label)
+        if stretch is not None:
+            self._layout.addItem(stretch)
+        else:
+            self._layout.addStretch(1)
 
     def show_review(
         self,
@@ -158,15 +211,20 @@ class ExportReviewPanel(QtWidgets.QWidget):
             self._layout.addWidget(label)
 
         self._heading(wording.HEADING_FILES)
+        self._file_labels = []
         for name in file_names:
-            self._add_text(name)
+            label = QtWidgets.QLabel(name)
+            label.setWordWrap(True)
+            label.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
+            self._layout.addWidget(label)
+            self._file_labels.append(label)
         self._layout.addStretch(1)
         self.write_button.setEnabled(write_enabled)
 
     def visible_text(self) -> str:
         """Every label and button text on the tab, for tests. D100."""
 
-        parts: list[str] = [self.write_button.text()]
+        parts: list[str] = [self.write_button.text(), self.interval_box.text()]
         for label in self._body.findChildren(QtWidgets.QLabel):
             parts.append(label.text())
         for button in self._body.findChildren(QtWidgets.QPushButton):
@@ -206,6 +264,7 @@ class ExportReviewPanel(QtWidgets.QWidget):
         self._layout.addWidget(label)
 
     def _clear(self) -> None:
+        self._file_labels = []
         while self._layout.count():
             item = self._layout.takeAt(0)
             widget = item.widget()
