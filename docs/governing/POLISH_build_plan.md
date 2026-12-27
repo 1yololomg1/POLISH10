@@ -2790,6 +2790,7 @@ Report in the standard format.
 
 3a. QC images (domain expert, 14 Sept, the thing other tools don't give him): PNG for now (PDF later), of the coverage track and the current log tracks, over the full well or a chosen interval (D107). Drawn by polish_ui from the same polish/render rows and tracks the window shows (polish/ imports no UI toolkit), with file name, input SHA-256, POLISH version, date and legend printed on the image. They must remain legible in greyscale (test as in P19). The original file is never opened for writing (D17).
    Built with P22b (27 Dec 2026).
+   Fixed in P22d (27 Dec 2026): the range on screen is clipped to the well, the strip names are readable, and the checkbox shows its whole range.
 
 **End of the read-only milestone.** This is where OD-19 (D16) gets answered for real: release here, or continue.
 

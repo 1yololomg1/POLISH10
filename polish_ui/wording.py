@@ -467,12 +467,13 @@ def write_failed(names: tuple[str, ...]) -> str:
 
 QC_IMAGE_FAILED = "The QC image could not be drawn. Nothing was written."
 QC_HEADER_NOTICE = "POLISH QC image - read-only review. No values have been altered."
+INTERVAL_IMAGE_ON_SCREEN = "Also write an image of the range on screen"
 
 
 def interval_image_checkbox(top: float, bottom: float, unit: str) -> str:
     """The export-review checkbox for the range on screen. D109, D100."""
 
-    return f"Also write an image of the range on screen: {top:.2f} to {bottom:.2f} {unit}"
+    return f"{INTERVAL_IMAGE_ON_SCREEN}: {top:.2f} to {bottom:.2f} {unit}"
 
 
 def qc_header_lines(

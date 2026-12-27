@@ -24,6 +24,7 @@ from polish_ui.curve_colours import FAMILY_COLOURS, NO_FAMILY_COLOUR, STACK_COLO
 from polish_ui.qc_image import QcImageFailed, assemble_qc_image, render_qc_image
 from polish_ui.coverage import column_widths
 from polish_ui.theme import (
+    COVERAGE_HEADER,
     COVERAGE_WIDTH,
     QC_CURVE_WIDTH,
     QC_DEPTH_PANEL_HEIGHT,
@@ -498,3 +499,150 @@ def test_blocked_export_writes_no_image(window, tmp_path: Path, monkeypatch):
     assert not destination.exists()
     assert not qc_image_path(destination, full_well=True).exists()
     assert QC_CURVE_WIDTH == 2
+
+
+def _set_view(window: MainWindow, low: float, high: float, qapp) -> None:
+    window._plots[0][0].setYRange(low, high, padding=0)
+    qapp.processEvents()
+
+
+def _header_text(assembly) -> str:
+    for label in assembly.container.findChildren(QtWidgets.QLabel):
+        text = label.text()
+        if text.startswith(wording.QC_HEADER_NOTICE):
+            return text
+    raise AssertionError("the QC image header label is missing")
+
+
+def test_interval_box_has_no_numbers_before_a_file_is_open(window):
+    """Before a file is open the checkbox names the range on screen with no numbers. D109, D100."""
+
+    box = window.export_panel.interval_box
+    assert box.isEnabled() is False
+    assert box.isChecked() is False
+    assert box.text() == wording.INTERVAL_IMAGE_ON_SCREEN
+    assert not any(character.isdigit() for character in box.text())
+
+
+@pytest.mark.parametrize("low, high", [(980.0, 990.0), (1030.0, 1040.0)])
+def test_view_wholly_outside_the_well_disables_the_interval_box(
+    window, tmp_path: Path, qapp, low: float, high: float
+):
+    """A view wholly above or below the well leaves the interval box off, with no numbers. D109."""
+
+    _open(window, tmp_path, _las_filled())
+    box = window.export_panel.interval_box
+    window._zoom_depth(0.5)
+    qapp.processEvents()
+    box.setChecked(True)
+    _set_view(window, low, high, qapp)
+    assert window._view_depths() is None
+    assert box.isEnabled() is False
+    assert box.isChecked() is False
+    assert box.text() == wording.INTERVAL_IMAGE_ON_SCREEN
+    assert not any(character.isdigit() for character in box.text())
+    names = window._planned_names()
+    assert not any(name.endswith(".qc-interval.png") for name in names)
+
+
+@pytest.mark.parametrize(
+    "view_low, view_high, clip_low, clip_high",
+    [
+        (990.0, 1010.0, 1000.0, 1010.0),
+        (1010.0, 1030.0, 1010.0, 1019.5),
+    ],
+)
+def test_view_partly_outside_the_well_uses_the_clipped_range(
+    window,
+    tmp_path: Path,
+    qapp,
+    view_low: float,
+    view_high: float,
+    clip_low: float,
+    clip_high: float,
+):
+    """A view that hangs off one end of the well uses the clipped range everywhere. D109."""
+
+    _open(window, tmp_path, _las_filled())
+    _set_view(window, view_low, view_high, qapp)
+    box = window.export_panel.interval_box
+    assert box.isEnabled() is True
+    view = window._view_depths()
+    assert view is not None
+    assert view[0] == pytest.approx(clip_low)
+    assert view[1] == pytest.approx(clip_high)
+    assert f"{clip_low:.2f}" in box.text()
+    assert f"{clip_high:.2f}" in box.text()
+    image = render_qc_image(window, view, written_at=_WHEN, version=polish.__version__)
+    assert image.top == pytest.approx(clip_low)
+    assert image.bottom == pytest.approx(clip_high)
+    assembly = assemble_qc_image(window, view, written_at=_WHEN, version=polish.__version__)
+    try:
+        header = _header_text(assembly)
+        interval_line = f"Interval: {clip_low:.2f} to {clip_high:.2f}"
+        assert interval_line in header
+        outside = view_low if view_low < clip_low else view_high
+        assert f"{outside:.2f}" not in header
+    finally:
+        assembly.close()
+
+
+def test_view_wider_than_the_well_on_both_sides_disables_the_interval_box(window, tmp_path: Path, qapp):
+    """A view that covers more than the well on both sides leaves the interval box disabled. D109."""
+
+    _open(window, tmp_path, _las_filled())
+    _set_view(window, 990.0, 1030.0, qapp)
+    assert window.export_panel.interval_box.isEnabled() is False
+    view = window._view_depths()
+    assert view is not None
+    assert view[0] == pytest.approx(1000.0)
+    assert view[1] == pytest.approx(1019.5)
+
+
+def test_assemble_qc_image_refuses_an_interval_outside_the_well(window, tmp_path: Path, qapp):
+    """An interval outside the well raises QcImageFailed and leaves no extra top-level widget. D109."""
+
+    _open(window, tmp_path, _las_filled())
+    before = set(QtWidgets.QApplication.topLevelWidgets())
+    with pytest.raises(QcImageFailed):
+        assemble_qc_image(window, (1400.0, 1500.0), written_at=_WHEN, version=polish.__version__)
+    after = set(QtWidgets.QApplication.topLevelWidgets())
+    extra = [widget for widget in after - before if widget.isVisible()]
+    assert extra == []
+
+
+def test_strip_header_is_coverage_header_high_and_meets_the_body(window, tmp_path: Path):
+    """The strip header is COVERAGE_HEADER high and meets the body. Rows stay level. D109, D104, D105."""
+
+    _open(window, tmp_path, _las_filled(gap=True))
+    assembly = assemble_qc_image(window, (1000.0, 1019.5), written_at=_WHEN, version=polish.__version__)
+    try:
+        header = assembly.strip_header.geometry()
+        body = assembly.strip_body.geometry()
+        assert header.height() == COVERAGE_HEADER
+        assert header.y() + header.height() == body.top()
+        assert body.top() == assembly.plot_top
+        assert body.bottom() == assembly.plot_bottom
+        for plot in assembly.row_plots:
+            rect = window._plotting_rect(plot, tracks=assembly.tracks)
+            assert rect.top() == assembly.plot_top
+            assert rect.bottom() == assembly.plot_bottom
+        depth = window._plotting_rect(assembly.depth_column.plot, tracks=assembly.depth_column.view)
+        assert abs(depth.top() - assembly.plot_top) <= 2
+        assert abs(depth.bottom() - assembly.plot_bottom) <= 2
+    finally:
+        assembly.close()
+
+
+def test_interval_checkbox_shows_its_whole_range(window, qapp):
+    """At 1500x900 the checkbox is wide enough for a long foot range. D109, D100."""
+
+    window.resize(1500, 900)
+    window.show()
+    window.tabs.setCurrentWidget(window.export_panel)
+    qapp.processEvents()
+    box = window.export_panel.interval_box
+    box.setText(wording.interval_image_checkbox(12067.50, 12232.75, "FT"))
+    qapp.processEvents()
+    assert box.sizeHint().width() <= box.width()
+    window.hide()

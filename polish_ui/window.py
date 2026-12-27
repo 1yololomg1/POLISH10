@@ -2118,12 +2118,28 @@ class MainWindow(QtWidgets.QMainWindow):
         return tuple(images)
 
     def _view_depths(self) -> tuple[float, float] | None:
-        """The depth range the tracks currently show, or none. D105, UXC5."""
+        """The depth range the tracks show, clipped to the well, or none. D105, D109, UXC5.
+
+        None when no curve is shown, or when the view does not overlap the well.
+        The coverage frame still receives the unclipped view.
+        """
 
         if not self._plots:
             return None
+        run = None if self._result is None else self._result.run
+        if run is None or run.ingest.dataset is None:
+            return None
+        depths = run.ingest.dataset.grid.values
+        well_low = float(min(depths))
+        well_high = float(max(depths))
         rect = self._plots[0][0].getViewBox().viewRect()
-        return float(min(rect.top(), rect.bottom())), float(max(rect.top(), rect.bottom()))
+        view_low = float(min(rect.top(), rect.bottom()))
+        view_high = float(max(rect.top(), rect.bottom()))
+        clipped_low = max(view_low, well_low)
+        clipped_high = min(view_high, well_high)
+        if clipped_low > clipped_high:
+            return None
+        return clipped_low, clipped_high
 
     def _median_spacing(self) -> float | None:
         """Median sample spacing of the open well, or none. D109."""
@@ -2168,7 +2184,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if view is None:
             self.export_panel.set_interval_box(
                 enabled=False,
-                text=wording.interval_image_checkbox(0.0, 0.0, unit),
+                text=wording.INTERVAL_IMAGE_ON_SCREEN,
                 uncheck=True,
             )
             return

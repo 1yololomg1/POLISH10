@@ -8,7 +8,7 @@ tooltip. Write is enabled only when the window says the permission allows.
 
 from __future__ import annotations
 
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
 from polish.decisions.apply import current_decisions
 from polish.decisions.session import Session
@@ -17,6 +17,101 @@ from polish.model.words import STAGE_NAMES, finding_kind
 from polish.pipeline.run import WellRun
 from polish_ui import wording
 from polish_ui.loading import ReviewState
+from polish_ui.theme import QUEUE_WIDTH
+
+
+class _WrappingCheckBox(QtWidgets.QCheckBox):
+    """Checkbox whose sentence wraps to the export-review tab. D109, D100.
+
+    The queue region is QUEUE_WIDTH wide, which is narrower than the interval
+    sentence on one line. The sentence wraps so the whole range stays visible.
+    """
+
+    def __init__(self, text: str, parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__(text, parent)
+        self.setSizePolicy(
+            QtWidgets.QSizePolicy.Policy.Expanding,
+            QtWidgets.QSizePolicy.Policy.Minimum,
+        )
+
+    def setText(self, text: str) -> None:
+        super().setText(text)
+        self.updateGeometry()
+        self._fit_height()
+
+    def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._fit_height()
+
+    def _fit_height(self) -> None:
+        """Give the wrapped sentence the height it needs. D109."""
+
+        if self.width() <= 1:
+            return
+        needed = self.heightForWidth(self.width())
+        if self.minimumHeight() != needed:
+            self.setMinimumHeight(needed)
+
+    def hasHeightForWidth(self) -> bool:
+        return True
+
+    def heightForWidth(self, width: int) -> int:
+        """Height needed to wrap the sentence into ``width``. D109."""
+
+        text_width = self._text_width(width)
+        bounds = self.fontMetrics().boundingRect(
+            QtCore.QRect(0, 0, text_width, 10_000),
+            int(QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.TextFlag.TextWordWrap),
+            self.text(),
+        )
+        option = QtWidgets.QStyleOptionButton()
+        self.initStyleOption(option)
+        indicator = self.style().subElementRect(
+            QtWidgets.QStyle.SubElement.SE_CheckBoxIndicator, option, self
+        )
+        return max(indicator.height(), bounds.height()) + 4
+
+    def sizeHint(self) -> QtCore.QSize:
+        """Laid-out width, and the height that width needs. D109."""
+
+        width = self.width() if self.width() > 1 else QUEUE_WIDTH
+        return QtCore.QSize(width, self.heightForWidth(width))
+
+    def minimumSizeHint(self) -> QtCore.QSize:
+        return self.sizeHint()
+
+    def hitButton(self, pos: QtCore.QPoint) -> bool:
+        return self.rect().contains(pos)
+
+    def paintEvent(self, _event: QtGui.QPaintEvent) -> None:
+        painter = QtWidgets.QStylePainter(self)
+        option = QtWidgets.QStyleOptionButton()
+        self.initStyleOption(option)
+        option.text = ""
+        painter.drawControl(QtWidgets.QStyle.ControlElement.CE_CheckBox, option)
+        contents = self.style().subElementRect(
+            QtWidgets.QStyle.SubElement.SE_CheckBoxContents, option, self
+        )
+        group = (
+            QtGui.QPalette.ColorGroup.Active
+            if self.isEnabled()
+            else QtGui.QPalette.ColorGroup.Disabled
+        )
+        painter.setPen(self.palette().color(group, QtGui.QPalette.ColorRole.WindowText))
+        painter.drawText(
+            contents,
+            int(QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignVCenter | QtCore.Qt.TextFlag.TextWordWrap),
+            self.text(),
+        )
+
+    def _text_width(self, width: int) -> int:
+        option = QtWidgets.QStyleOptionButton()
+        self.initStyleOption(option)
+        contents = self.style().subElementRect(
+            QtWidgets.QStyle.SubElement.SE_CheckBoxContents, option, self
+        )
+        spare = max(self.width() - contents.width(), 0) if self.width() > 1 else 24
+        return max(width - spare, 1)
 
 
 class ExportReviewPanel(QtWidgets.QWidget):
@@ -39,17 +134,22 @@ class ExportReviewPanel(QtWidgets.QWidget):
         self.write_button = QtWidgets.QPushButton(wording.WRITE_REVIEW)
         self.write_button.setEnabled(False)
         self.write_button.clicked.connect(self.write_requested.emit)
-        self.interval_box = QtWidgets.QCheckBox(wording.interval_image_checkbox(0.0, 0.0, ""))
+        self.interval_box = _WrappingCheckBox(wording.INTERVAL_IMAGE_ON_SCREEN)
         self.interval_box.setChecked(False)
         self.interval_box.setEnabled(False)
+        checkbox_row = QtWidgets.QWidget()
+        checkbox_layout = QtWidgets.QHBoxLayout(checkbox_row)
+        checkbox_layout.setContentsMargins(8, 4, 8, 0)
+        checkbox_layout.addWidget(self.interval_box, 1)
         write_row = QtWidgets.QWidget()
         write_layout = QtWidgets.QHBoxLayout(write_row)
         write_layout.setContentsMargins(8, 0, 8, 4)
-        write_layout.addWidget(self.interval_box, 1)
+        write_layout.addStretch(1)
         write_layout.addWidget(self.write_button)
         outer = QtWidgets.QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.addWidget(scroll, 1)
+        outer.addWidget(checkbox_row)
         outer.addWidget(write_row)
         self._file_labels: list[QtWidgets.QLabel] = []
         self.show_none()
@@ -71,6 +171,7 @@ class ExportReviewPanel(QtWidgets.QWidget):
 
         self.interval_box.setChecked(False)
         self.interval_box.setEnabled(False)
+        self.interval_box.setText(wording.INTERVAL_IMAGE_ON_SCREEN)
 
     def set_interval_box(self, *, enabled: bool, text: str, uncheck: bool = False) -> None:
         """Update the interval checkbox without rebuilding the review list. D109."""

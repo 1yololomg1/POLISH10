@@ -27,6 +27,7 @@ from polish.tables.loader import load_shipped_tables
 from polish_ui.coverage import _legend_entries, _swatch_image
 from polish_ui.theme import (
     AXIS_COLOUR,
+    COVERAGE_HEADER,
     DEPTH_AXIS_WIDTH,
     QC_CURVE_WIDTH,
     QC_DEPTH_PANEL_HEIGHT,
@@ -93,6 +94,7 @@ def assemble_qc_image(
 
     The live strip's cached rows, the live tracks and the live placeholder
     notes are not changed. The caller closes the assembly.
+    Raises QcImageFailed when the interval does not overlap the well.
     """
 
     run = None if window._result is None else window._result.run
@@ -105,7 +107,7 @@ def assemble_qc_image(
     top = max(min(interval), well_top)
     bottom = min(max(interval), well_bottom)
     if top > bottom:
-        top, bottom = bottom, top
+        raise QcImageFailed("The QC image could not be drawn. Nothing was written.")
     full_well = top <= well_top and bottom >= well_bottom
     unit = dataset.grid.unit if dataset.grid.unit else "no unit"
     source = run.ingest.source_file
@@ -273,6 +275,20 @@ def _build_assembly(
     panel.layout()
     tracks.updateGeometry()
     depth_column.updateGeometry()
+    if row_plots:
+        first = window._plotting_rect(row_plots[0], tracks=tracks)
+        plot_top = first.top()
+        plot_bottom = first.bottom()
+    else:
+        plot_top = 0
+        plot_bottom = QC_DEPTH_PANEL_HEIGHT - 1
+    extra = COVERAGE_HEADER - plot_top
+    if extra < 0:
+        extra = 0
+    tracks.ci.layout.setContentsMargins(0, extra, 0, 0)
+    depth_column.view.ci.layout.setContentsMargins(0, extra, 0, 0)
+    tracks.ci.layout.activate()
+    depth_column.view.ci.layout.activate()
     if row_plots:
         first = window._plotting_rect(row_plots[0], tracks=tracks)
         plot_top = first.top()
