@@ -1,4 +1,4 @@
-# POLISH — Decision Register (D1–D109)
+# POLISH — Decision Register (D1–D110)
 
 **Compiled 13 September 2026. Revision 2** — external review folded in.
 Companion document to the four-pass review.
@@ -238,7 +238,7 @@ narrow to hold it. A reviewer should weight scepticism accordingly.
 |---|---|---|---|
 | D93 | Stage 3 reads a THIS_ITEM unit choice recorded on its unit question, the same way Stage 2 reads a THIS_ITEM mapping. Only a unit the file's spelling lists as a candidate can be chosen. A recorded choice that no longer matches the file is reported, not applied. Amendment (P13k, 20 Nov 2026): a unit may also be chosen when it is absent, empty or unknown and the curve has a family, from that family's canonical units. A curve with no family lists none (Claude's call, approved by the owner by sending P13k, 20 Nov 2026). | AC | NEW — owner AC, 23 Oct 2026. |
 | D94 | Stage 2 reads a recorded pass choice, for this well or saved for all wells, and records it as that family's default pass. Every pass stays preserved. A recorded choice whose pass is no longer present is reported, not applied. | AC | NEW — owner AC, 23 Oct 2026. |
-| D95 | The describe report and command (P16) are built before P14 and P15. This version runs Stages 0-4 with no decisions, reads no session, and shows every question as open. Session, staleness and batch sections are added after P15 (P16b). The human report is Markdown. | AC | NEW — owner AC, 23 Oct 2026. AMENDED by P22: decisions, deferrals, session and export sections are in the review report (polish-review/1), written at export. The describe report stays as it is. AMENDED by P22b: the review report is polish-review/2 and lists the QC images. |
+| D95 | The describe report and command (P16) are built before P14 and P15. This version runs Stages 0-4 with no decisions, reads no session, and shows every question as open. Session, staleness and batch sections are added after P15 (P16b). The human report is Markdown. | AC | NEW — owner AC, 23 Oct 2026. AMENDED by P22: decisions, deferrals, session and export sections are in the review report (polish-review/1), written at export. The describe report stays as it is. AMENDED by P22b: the review report is polish-review/2 and lists the QC images. AMENDED by P22e: see D110. |
 
 ## 16. Added 28 October 2026 (owner)
 
@@ -263,7 +263,7 @@ narrow to hold it. A reviewer should weight scepticism accordingly.
 
 | ID | Decision | Source | Status |
 |---|---|---|---|
-| D100 | Every state, role, tier, eligibility, unit, sample, disposition, action and depth code shown in the window is shown as the words in the glossary's wording column; the code stays available on hover. The words live in one place in code (`polish/model/words.py`), and a governance test keeps them equal to the glossary. UXC2 and UXC9 sentences are unchanged. | DESIGN | NEW - proposed 18 Nov, approved by the owner by sending P18b, 3 Dec 2026. |
+| D100 | Every state, role, tier, eligibility, unit, sample, disposition, action and depth code shown in the window is shown as the words in the glossary's wording column; the code stays available on hover. The words live in one place in code (`polish/model/words.py`), and a governance test keeps them equal to the glossary. UXC2 and UXC9 sentences are unchanged. | DESIGN | NEW - proposed 18 Nov, approved by the owner by sending P18b, 3 Dec 2026. AMENDED by P22e: see D110. |
 | D101 | Toolkit (OD-07): PySide6 with pyqtgraph, from P04's measurements (hover median 0.469–0.676 ms and zoom 29–94 ms, against 2.357–2.663 ms and 581–659 ms for matplotlib QtAgg). The packaging size was not measured cleanly in P04 and is measured in P31. PySide6 is LGPL; its obligations are checked before release. | DESIGN | NEW - chosen by the owner 12 Nov 2026 (requirements.txt); recorded by P18b, 3 Dec 2026. |
 
 ## 20. Added 3 December 2026 (P14)
@@ -309,7 +309,13 @@ narrow to hold it. A reviewer should weight scepticism accordingly.
 |---|---|---|---|
 | D109 | QC images (OD-27, P22b). Written only by the read-only export, when export is permitted. Every export writes a full-well image; a checkbox in the export review also writes the range on screen. Each image shows what the window shows (the coverage strip, the depth column and the tracks shown, with their titles and units), each curve at its full value range, with the file name, input SHA-256, POLISH version, date and time, interval and a legend printed on it, and no folder path. PNG, fixed size, legible in greyscale. The review report (polish-review/2) lists each image with its SHA-256. | AC | NEW - owner AC, 27 Dec 2026. |
 
-*(Register ends at D109. See the Count section below for verified tallies. The
+## 27. Added 28 December 2026 (P22e)
+
+| ID | Decision | Source | Status |
+|---|---|---|---|
+| D110 | Review wording and version (P22e). INFORMATIONAL reads 'Notice: acknowledge or defer it before export', because such an item blocks export until it is answered. The review report's Markdown uses the glossary's words, as the window does; the JSON keeps the codes. Family ids, decision ids and engine messages stay as written. The report's 'Not done by POLISH' section lists what the tab of that name lists, with the same count. The version is 0.1.0, which marks the read-only milestone. | AC | NEW - owner AC, 28 Dec 2026. |
+
+*(Register ends at D110. See the Count section below for verified tallies. The
 "44 decisions" figure in the four-pass review was an estimate stated as a count
 and is wrong.)*
 
@@ -321,7 +327,7 @@ Verified by parsing this document, not estimated.
 
 | | Count |
 |---|---|
-| **Total register entries** | **109** (D1–D109, continuous, plus struck D20a) |
+| **Total register entries** | **110** (D1–D110, continuous, plus struck D20a) |
 | Decisions made during the project week | 82 |
 | Added by the internal four-pass review | 2 (D41, D42) |
 | Added by external review | 4 (D85–D88) |
@@ -332,7 +338,7 @@ Verified by parsing this document, not estimated.
 | Source | Count |
 |---|---|
 | DESIGN — Claude's proposals, unchallenged | 58 |
-| AC — project owner | 37 |
+| AC — project owner | 38 |
 | DAD — domain expert | 7 |
 | REVIEW — external review | 4 |
 | REPO — verified in code | 3 |
@@ -343,7 +349,7 @@ Verified by parsing this document, not estimated.
 |---|---|
 | — not flagged | 55 |
 | REVISE | 14 |
-| NEW | 27 |
+| NEW | 28 |
 | RESOLVED | 7 |
 | OPEN | 2 |
 | PARTIAL | 3 |
@@ -353,7 +359,7 @@ Verified by parsing this document, not estimated.
 
 Counts parsed from the table rows, not tallied by hand. All three CONFLICT rows
 from revision 1 are now RESOLVED, plus D8. D12 Part Two is RESOLVED (CLOSED 23 Sept).
-D13 and D67 are RESOLVED from the domain-expert follow-up (16 Sept). D89 is NEW. D90 is NEW. D91 is NEW. D92 is NEW. D93 is NEW. D94 is NEW. D95 is NEW. D96 is NEW. D97 is NEW. D98 is NEW. D99 is NEW. D100 is NEW. D101 is NEW. D102 is NEW. D103 is NEW. D104 is NEW. D105 is NEW. D106 is NEW. D107 is NEW. D108 is NEW. D109 is NEW.
+D13 and D67 are RESOLVED from the domain-expert follow-up (16 Sept). D89 is NEW. D90 is NEW. D91 is NEW. D92 is NEW. D93 is NEW. D94 is NEW. D95 is NEW. D96 is NEW. D97 is NEW. D98 is NEW. D99 is NEW. D100 is NEW. D101 is NEW. D102 is NEW. D103 is NEW. D104 is NEW. D105 is NEW. D106 is NEW. D107 is NEW. D108 is NEW. D109 is NEW. D110 is NEW.
 D20a is struck and excluded from these counts.
 
 ### Findings

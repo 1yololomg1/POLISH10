@@ -127,7 +127,7 @@ _FILL = {
     "NOT_REQUESTED": "Filling was not requested.",
 }
 _BLOCK = {
-    "INFORMATIONAL": "Recorded — no action required.",
+    "INFORMATIONAL": "Notice: acknowledge or defer it before export.",
     "AMBIGUOUS_INTERPRETATION": "Your decision is required.",
     "RULE_DEPENDENT_WARNING": "Map explicitly to continue this analysis.",
     "SCIENTIFIC_PRECONDITION_FAILURE": "This method was not run.",

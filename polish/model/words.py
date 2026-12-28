@@ -10,10 +10,12 @@ WORDS
 words
     Look up that sentence.
 STAGE_NAMES, structural_sentence, validation_wording, action_past, scope_sentence,
-finding_kind
+finding_kind, TRACE_TABLE_WORDS, TRACE_RULE_WORDS, trace_step_sentence,
+trace_step_codes
     Stage titles, the two UXC sentences that name a stage or a rule set,
     past-tense action words for the review report, where a decision applies,
-    and the short kind words for a notice, a question, and a rule warning.
+    the short kind words for a notice, a question, and a rule warning, and
+    the match-trace steps in words.
 """
 
 from __future__ import annotations
@@ -109,7 +111,7 @@ WORDS: dict[Enum, str] = {
     MethodOutcome.RUN: "Run",
     MethodOutcome.NOT_RUN_PRECONDITION: "This method was not run",
     MethodOutcome.NOT_RUN_NOT_REQUESTED: "Not requested",
-    BlockType.INFORMATIONAL: "Recorded — no action required",
+    BlockType.INFORMATIONAL: "Notice: acknowledge or defer it before export",
     BlockType.AMBIGUOUS_INTERPRETATION: "Your decision is required",
     BlockType.RULE_DEPENDENT_WARNING: "Map explicitly to continue this analysis",
     BlockType.SCIENTIFIC_PRECONDITION_FAILURE: "This method was not run",
@@ -226,3 +228,52 @@ def scope_sentence(scope: DecisionScope) -> str:
         DecisionScope.SELECTED_ITEMS: "Selected items",
     }
     return phrases[scope]
+
+
+# Stage 2 trace codes, in words. A code with no entry is shown as itself. D100, D31, D110.
+TRACE_TABLE_WORDS = {
+    "shipped_mnemonics": "Shipped mnemonic table",
+    "local_mnemonics": "Local mnemonic table",
+    "unchanged_mnemonics": "Names kept as written",
+    "qualifier_tokens": "Qualifier token table",
+    "session_mapping": "Mapping recorded for this well",
+    "vendor_prefixes": "Vendor prefix table",
+    "stage_1": "Stage 1 depth",
+}
+TRACE_RULE_WORDS = {
+    "exact": "mnemonic as written",
+    "qualifier_split": "trailing qualifier removed",
+    "local_shipped_clash": "local name clashes with the shipped table",
+    "unchanged": "not offered for mapping",
+    "similarity": "near spelling",
+    "no_match": "no table entry",
+    "map_explicitly": "mapped for this well",
+    "prefix_strip_proposal": "prefix strip proposed",
+    "prefix_stripped": "prefix removed",
+    "index": "depth reference",
+}
+
+
+def _trace_name(book: dict[str, str], code: str) -> str:
+    """The words for one trace code. An unknown or blank entry stays the code. D100."""
+
+    text = book.get(code, "")
+    if text.strip() == "":
+        return code
+    return text
+
+
+def trace_step_sentence(table: str, entry: str, rule: str, applied: bool) -> str:
+    """One match-trace step in words. The codes stay on the tooltip. D31, D100, D105, D110."""
+
+    state = "applied" if applied else "not applied"
+    table_words = _trace_name(TRACE_TABLE_WORDS, table)
+    rule_words = _trace_name(TRACE_RULE_WORDS, rule)
+    return f"{table_words}, {entry}, {rule_words}, {state}"
+
+
+def trace_step_codes(table: str, entry: str, rule: str, applied: bool) -> str:
+    """The trace codes for the tooltip: table, entry, rule, and whether it was applied. D100."""
+
+    state = "applied" if applied else "not applied"
+    return f"{table}, {entry}, {rule}, {state}"

@@ -1,6 +1,6 @@
 """Review report: the run the window shows, with the session's decisions applied.
 
-D95 as amended, D79, D86, D100, D102 as amended, D17, D19, D14, D109, UXC2, UXC10.
+D95 as amended, D79, D86, D100 as amended, D102 as amended, D17, D19, D14, D109, D110, UXC2, UXC10.
 
 Structure
 ---------
@@ -23,23 +23,41 @@ import hashlib
 import json
 import os
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 from polish.decisions.apply import current_decisions
 from polish.decisions.session import Session, session_path
 from polish.deps.staleness import StampedRun, freshness
+from polish.model.dataset import DepthDirection, DepthRegularity
 from polish.model.findings import DecisionActor, DecisionRecord, FindingRecord, project_for_export
 from polish.model.ids import CurveRef, DatasetId, FileHash
 from polish.model.states import (
     BlockType,
     CurveRole,
     DependencyRecord,
+    EvidenceTier,
     ExportPermission,
+    GapClass,
+    GapFillOutcome,
     IssueDisposition,
+    ProcessingEligibility,
+    StageStatus,
+    UnitInterpretation,
+    ValidationOutcome,
     export_permission,
     permitted_actions,
 )
-from polish.model.words import STAGE_NAMES, action_past, finding_kind, scope_sentence, structural_sentence, words
+from polish.model.words import (
+    STAGE_NAMES,
+    action_past,
+    finding_kind,
+    scope_sentence,
+    structural_sentence,
+    trace_step_sentence,
+    validation_wording,
+    words,
+)
 from polish.pipeline.run import WellRun
 from polish.provenance.describe import (
     OutputRefused,
@@ -47,26 +65,27 @@ from polish.provenance.describe import (
     _REFUSAL_BLOCKS,
     _assemble,
     _counted,
-    _curve_section,
-    _gap_section,
-    _missing_section,
-    _quantity_text,
     _refusal_reason,
-    _run_section,
     _sentence,
-    _shown,
-    _stage0_section,
-    _stage_reason,
-    _unverified_section,
-    _units_section,
-    _validity_section,
-    _version_section,
 )
-from polish.tables.loader import default_local_tables_directory
+from polish.tables.loader import default_local_tables_directory, load_shipped_tables
 
 SCHEMA_VERSION = "polish-review/2"
 REVIEW_NOTICE = "This report shows POLISH's reading with the decisions in the session applied."
 NO_PASS_CHOICE = "No pass choice applies to this file."
+DECLINED_NONE = "POLISH declined nothing in this file."
+AMBIGUOUS_GAP_REASON = (
+    "POLISH has no agreed limit yet for a short dropout or for a tool that was not run, "
+    "so it does not guess which this is."
+)
+_NOT_VERIFIED_SENTENCES = {
+    "null_comparison.json": (
+        "How POLISH compares values with the file's NULL has not been checked against the CWLS LAS specification."
+    ),
+    "null_sentinels.json": (
+        "The list of common NULL values POLISH warns about has not been checked against the CWLS LAS specification."
+    ),
+}
 
 _FINDING_HEADINGS = {
     BlockType.INFORMATIONAL: finding_kind(BlockType.INFORMATIONAL, plural=True),
@@ -225,18 +244,8 @@ def build_review(
     permission = review_permission(session, records)
     refusal_reason = _refusal_reason(run.ingest, run.depth, run.identification, run.units, run.validity)
     structural = refusal_reason is not None
-    if structural:
-        result = f"Refused: {refusal_reason}"
-    else:
-        curve_count = 0 if run.ingest.dataset is None else len(run.ingest.dataset.curves)
-        result = (
-            f"Read: {_counted(curve_count, 'curve', 'curves')}, "
-            f"{_counted(open_count, 'open question', 'open questions')}, "
-            f"{_counted(len(refusals), 'refusal', 'refusals')}"
-        )
     source_name = run.ingest.source_file.path.name
     document["schema_version"] = SCHEMA_VERSION
-    document["result"] = result
     document["notice"] = REVIEW_NOTICE
     document["structural_refusal"] = structural
     document["file"] = {
@@ -254,6 +263,17 @@ def build_review(
     document["findings_by_block"] = grouped
     document["refusals"] = refusals
     document["deferred"] = deferred
+    if structural:
+        result = f"Refused: {refusal_reason}"
+    else:
+        curve_count = 0 if run.ingest.dataset is None else len(run.ingest.dataset.curves)
+        declined = len(_declined_rows(document))
+        result = (
+            f"Read: {_counted(curve_count, 'curve', 'curves')}, "
+            f"{_counted(open_count, 'open question', 'open questions')}, "
+            f"{declined} not done by POLISH"
+        )
+    document["result"] = result
     document["default_passes"] = _pass_rows(run, names)
     document["prefix_strips"] = _strip_rows(run, names)
     document["session"] = _session_identity(session)
@@ -574,12 +594,12 @@ def _markdown(document: dict[str, object]) -> str:
 
     lines: list[str] = [str(document["result"]), str(document["notice"]), ""]
     _file_section(lines, document)
-    _stage0_section(lines, document)
+    _review_stage0_section(lines, document)
     _review_depth_section(lines, document)
-    _curve_section(lines, document)
-    _units_section(lines, document)
-    _validity_section(lines, document)
-    _gap_section(lines, document)
+    _review_curve_section(lines, document)
+    _review_units_section(lines, document)
+    _review_validity_section(lines, document)
+    _review_gap_section(lines, document)
     _passes_section(lines, document)
     _strips_section(lines, document)
     _findings_section(lines, document)
@@ -588,11 +608,11 @@ def _markdown(document: dict[str, object]) -> str:
     _session_section(lines, document)
     _export_section(lines, document)
     _qc_images_section(lines, document)
-    _version_section(lines, document)
-    _unverified_section(lines, document)
+    _review_version_section(lines, document)
+    _review_unverified_section(lines, document)
     _tables_section(lines, document)
-    _missing_section(lines, document)
-    _run_section(lines, document)
+    _review_missing_section(lines, document)
+    _review_run_section(lines, document)
     return "\n".join(lines) + "\n"
 
 
@@ -608,15 +628,15 @@ def _file_section(lines: list[str], document: dict[str, object]) -> None:
 def _review_depth_section(lines: list[str], document: dict[str, object]) -> None:
     """Depth axis. The alias names the curve, not its reference. D95, D100."""
 
-    lines.append("## Depth axis")
+    lines.append(f"## {STAGE_NAMES[1]}")
     depth = document["depth"]
     if depth is None:
-        lines.append(f"Not run. {_stage_reason(document, 1)}")
+        lines.append(f"Not run. {_review_stage_reason(document, 1)}")
         lines.append("")
         return
-    lines.append(f"- Status: {depth['status']}")
-    lines.append(f"- Direction: {_shown(depth['direction'])}")
-    lines.append(f"- Regularity: {_shown(depth['regularity'])}")
+    lines.append(f"- Status: {_stage_status_words(depth['status'], 1)}")
+    lines.append(f"- Direction: {_optional_words(DepthDirection, depth['direction'])}")
+    lines.append(f"- Regularity: {_optional_words(DepthRegularity, depth['regularity'])}")
     lines.append(f"- Depth unit: {_shown(depth['depth_unit'])}")
     for key, label in (
         ("declared_step", "Declared step"),
@@ -627,7 +647,7 @@ def _review_depth_section(lines: list[str], document: dict[str, object]) -> None
         ("displacement", "Displacement"),
         ("primary_standard_step", "Primary standard step"),
     ):
-        lines.append(f"- {label}: {_quantity_text(depth[key])}")
+        lines.append(f"- {label}: {_review_quantity_text(depth[key])}")
     alias = depth["alias"]
     if alias is None:
         lines.append("- Alias: not recorded")
@@ -719,10 +739,10 @@ def _decision_line(finding: dict[str, object]) -> str:
         first = f"Mapped explicitly to {decision['family_id']}, {role_words}"
         if decision["user_label"]:
             first = f"{first}, label {decision['user_label']}"
-        parts = [first, str(decision["scope_words"]), f"{recorded} {decision['time']}"]
+        parts = [first, str(decision["scope_words"]), f"{recorded} {_decision_time(decision['time'])}"]
     else:
         action = decision["action_words"] if decision["action_words"] else disposition
-        parts = [str(action), str(decision["scope_words"]), f"{recorded} {decision['time']}"]
+        parts = [str(action), str(decision["scope_words"]), f"{recorded} {_decision_time(decision['time'])}"]
         if decision["chosen_option"]:
             parts.append(f"option {decision['chosen_option']}")
     if decision["reason"]:
@@ -732,21 +752,16 @@ def _decision_line(finding: dict[str, object]) -> str:
 
 
 def _review_refusal_section(lines: list[str], document: dict[str, object]) -> None:
-    lines.append("## Refusals and non-eligibility")
-    refusals = document["refusals"]
-    if not refusals:
-        lines.append("No refusals")
-    else:
-        for item in refusals:
-            lines.append(f"- {item['message']}")
-    ineligible = document["non_eligibility"]
-    if ineligible:
+    """What POLISH declined, matching the window tab of that name. D106, D110."""
+
+    lines.append(f"## {words(IssueDisposition.DECLINED_BY_POLISH)}")
+    rows = _declined_rows(document)
+    if not rows:
+        lines.append(DECLINED_NONE)
         lines.append("")
-        lines.append("### Non-eligibility")
-        for item in ineligible:
-            lines.append(f"- Column {item['column']} {item['mnemonic']}, {item['field']}: {item['wording']}")
-            if item.get("reason"):
-                lines.append(f"  Reason: {item['reason']}")
+        return
+    for row in rows:
+        lines.append(f"- {row}")
     lines.append("")
 
 
@@ -844,3 +859,341 @@ def _tables_section(lines: list[str], document: dict[str, object]) -> None:
     lines.append(f"- Found: {'yes' if tables['found'] else 'no'}")
     lines.append(f"- Read: {'yes' if tables['read'] else 'no'}")
     lines.append("")
+
+
+def _shown(value: object) -> str:
+    if value is None or value == "":
+        return "not recorded"
+    return str(value)
+
+
+def _review_quantity_text(value: dict[str, str] | None) -> str:
+    if value is None:
+        return "not recorded"
+    unit = f" {value['unit']}" if value["unit"] else ""
+    return f"{value['text']}{unit}"
+
+
+def _optional_words(enum_cls: type, code: object) -> str:
+    """Glossary words for a stored code, or not recorded. D100, D110."""
+
+    if code is None or code == "":
+        return "not recorded"
+    return words(enum_cls(str(code)))
+
+
+def _stage_status_words(status: object, stage: int) -> str:
+    """Stage status in glossary words. A structural refusal names its stage. D100, UXC2, D110."""
+
+    if status == StageStatus.REFUSED_STRUCTURAL.value:
+        return structural_sentence(STAGE_NAMES[stage])
+    return words(StageStatus(str(status)))
+
+
+def _review_stage_reason(document: dict[str, object], number: int) -> str:
+    for row in document["stages"]:
+        if row["stage"] == number:
+            if row["reason"]:
+                return str(row["reason"])
+            return f"{STAGE_NAMES[number]} status is {_stage_status_words(row['status'], number)}."
+    return f"{STAGE_NAMES[number]} was not recorded."
+
+
+def _review_stage_status(document: dict[str, object], number: int) -> str | None:
+    for row in document["stages"]:
+        if row["stage"] == number:
+            return str(row["status"])
+    return None
+
+
+def _decision_time(value: object) -> str:
+    """A decision time as YYYY-MM-DD HH:MM UTC. D110."""
+
+    stamp = datetime.fromisoformat(str(value))
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    return stamp.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+
+def _family_line(family_id: object) -> str:
+    """Display name and family id from the shipped family table. D110."""
+
+    if family_id is None or family_id == "":
+        return "not recorded"
+    record = load_shipped_tables().family(str(family_id))
+    if record is None:
+        return str(family_id)
+    return f"{record.display_name} ({family_id})"
+
+
+def _declined_rows(document: dict[str, object]) -> list[str]:
+    """Rows the Not done by POLISH tab lists, from the review document. D106, D110.
+
+    Each refusal, one row for each distinct validity reason and evidence, and
+    each gap whose class is TOOL_ABSENCE_EVIDENCED.
+    """
+
+    rows: list[str] = []
+    refusals = document["refusals"]
+    if isinstance(refusals, list):
+        for item in refusals:
+            if isinstance(item, dict):
+                rows.append(str(item["message"]))
+    grouped: dict[tuple[str, str], list[str]] = {}
+    order: list[tuple[str, str]] = []
+    ineligible = document["non_eligibility"]
+    if isinstance(ineligible, list):
+        for item in ineligible:
+            if not isinstance(item, dict) or item.get("field") != "validity":
+                continue
+            reason = item.get("reason")
+            evidence = item.get("evidence")
+            key = (
+                reason if isinstance(reason, str) else "",
+                evidence if isinstance(evidence, str) else "",
+            )
+            if key not in grouped:
+                order.append(key)
+                grouped[key] = []
+            mnemonic = item.get("mnemonic")
+            grouped[key].append(str(mnemonic) if isinstance(mnemonic, str) else "")
+    for key in order:
+        reason, evidence = key
+        names = ", ".join(name for name in grouped[key] if name)
+        parts = [names] if names else []
+        if reason:
+            parts.append(reason)
+        if evidence:
+            parts.append(evidence)
+        rows.append(": ".join(parts) if parts else words(ValidationOutcome.NOT_ELIGIBLE))
+    gaps = document["gap_inventory"]
+    unit = ""
+    depth = document["depth"]
+    if isinstance(depth, dict) and isinstance(depth.get("depth_unit"), str):
+        unit = depth["depth_unit"]
+    if isinstance(gaps, list):
+        for gap in gaps:
+            if not isinstance(gap, dict) or gap.get("class") != GapClass.TOOL_ABSENCE_EVIDENCED.value:
+                continue
+            count = int(gap["sample_end"]) - int(gap["sample_start"])
+            heading = (
+                f"{gap['mnemonic']}, {float(gap['depth_at_start']):.2f} to "
+                f"{float(gap['depth_at_end']):.2f}"
+            )
+            if unit:
+                heading = f"{heading} {unit}"
+            noun = "sample" if count == 1 else "samples"
+            rows.append(f"{heading}, {count} {noun}")
+    return rows
+
+
+def _review_stage0_section(lines: list[str], document: dict[str, object]) -> None:
+    """Ingest, with STAGE_NAMES and glossary status words. D100, D110."""
+
+    stage0 = document["stage0"]
+    encoding = stage0["encoding"]
+    lines.append(f"## {STAGE_NAMES[0]}")
+    lines.append(f"- Status: {_stage_status_words(stage0['status'], 0)}")
+    name = "not recorded" if encoding["name"] is None else encoding["name"]
+    lines.append(f"- Encoding: {name} ({encoding['method']})")
+    lines.append(f"- VERS: {_shown(stage0['vers'])}")
+    lines.append(f"- WRAP: {_shown(stage0['wrap'])}")
+    null = stage0["null"]
+    lines.append(f"- NULL: {_shown(null['text'])}")
+    lines.append(f"- STRT: {_header_depth(stage0['strt'])}")
+    lines.append(f"- STOP: {_header_depth(stage0['stop'])}")
+    lines.append(f"- STEP: {_header_depth(stage0['step'])}")
+    if document["unclassified"] is True:
+        lines.append(f"- Unclassified: {document['unclassified_message']}")
+    lines.append("")
+
+
+def _header_depth(item: dict[str, object]) -> str:
+    text = _shown(item["text"])
+    unit = item["unit"]
+    if unit:
+        return f"{text} {unit}"
+    return text
+
+
+def _review_curve_section(lines: list[str], document: dict[str, object]) -> None:
+    """Curves with glossary words, family display names, and match-trace sentences. D100, D110."""
+
+    lines.append("## Curves")
+    curves = document["curves"]
+    if not curves:
+        lines.append("No curves were recorded.")
+        lines.append("")
+        return
+    for curve in curves:
+        lines.append(f"### Column {curve['column']} — {curve['mnemonic']}")
+        lines.append(f"- Unit as written: {_shown(curve['unit_as_written'])}")
+        description = curve["description"]
+        if description:
+            lines.append(f"- Description: {description}")
+        identified = curve["identification"]
+        if identified is None:
+            lines.append("- Identification was not run.")
+        else:
+            lines.append(f"- Family: {_family_line(identified['family_id'])}")
+            qualifiers = identified["qualifiers"]
+            if qualifiers:
+                rendered = ", ".join(f"{item['token']} ({item['name']})" for item in qualifiers)
+                lines.append(f"- Qualifiers: {rendered}")
+            lines.append(f"- Role: {_optional_words(CurveRole, identified['role'])}")
+            lines.append(f"- Tier: {_optional_words(EvidenceTier, identified['tier'])}")
+            lines.append(f"- Eligibility: {_optional_words(ProcessingEligibility, identified['eligibility'])}")
+            if identified["label"]:
+                lines.append(f"- Label: {identified['label']}")
+            if identified["user_label"]:
+                lines.append(f"- User label: {identified['user_label']}")
+            trace = identified["trace"]
+            if not trace:
+                lines.append("- Match trace: none recorded")
+            else:
+                lines.append("- Match trace:")
+                for step in trace:
+                    lines.append(
+                        "  - "
+                        + trace_step_sentence(step["table"], step["entry"], step["rule"], bool(step["applied"]))
+                    )
+        lines.append("")
+
+
+def _review_units_section(lines: list[str], document: dict[str, object]) -> None:
+    """Units with glossary words. The Dimension line is left out. D100, D110."""
+
+    lines.append(f"## {STAGE_NAMES[3]}")
+    if _review_stage_status(document, 3) != "COMPLETE":
+        lines.append(f"Not run. {_review_stage_reason(document, 3)}")
+        lines.append("")
+        return
+    if not document["curves"]:
+        lines.append("No curves were recorded.")
+        lines.append("")
+        return
+    for curve in document["curves"]:
+        units = curve["units"]
+        lines.append(f"### {curve['mnemonic']}")
+        lines.append(f"- Outcome: {_optional_words(UnitInterpretation, units['outcome'])}")
+        lines.append(f"- Canonical unit: {_shown(units['canonical_unit'])}")
+        lines.append(f"- Eligibility: {_optional_words(ProcessingEligibility, units['eligibility'])}")
+        lines.append("")
+
+
+def _review_validity_section(lines: list[str], document: dict[str, object]) -> None:
+    """Validity with validation_wording. D100, UXC9, D110."""
+
+    lines.append(f"## {STAGE_NAMES[4]}")
+    if _review_stage_status(document, 4) != "COMPLETE":
+        lines.append(f"Not run. {_review_stage_reason(document, 4)}")
+        lines.append("")
+        return
+    if not document["curves"]:
+        lines.append("No curves were recorded.")
+        lines.append("")
+        return
+    for curve in document["curves"]:
+        validity = curve["validity"]
+        outcome = ValidationOutcome(str(validity["outcome"]))
+        version = validity["rule_set_version"]
+        lines.append(f"### {curve['mnemonic']}")
+        lines.append(f"- {validation_wording(outcome, None if version is None else str(version))}")
+        if validity["ineligibility_reason"]:
+            lines.append(f"- Reason: {validity['ineligibility_reason']}")
+        if validity["eligibility_evidence"]:
+            lines.append(f"- Evidence: {validity['eligibility_evidence']}")
+        applied = validity["family_rules_applied"]
+        if applied:
+            lines.append("- Family rules applied: " + ", ".join(applied))
+        lines.append("")
+
+
+def _review_gap_section(lines: list[str], document: dict[str, object]) -> None:
+    """Gap inventory with depths, sample count, and glossary words. D100, D110."""
+
+    lines.append("## Gap inventory")
+    gaps = document["gap_inventory"]
+    if not gaps:
+        if document["depth"] is None or _review_stage_status(document, 4) != "COMPLETE":
+            lines.append(f"Not run. {_review_stage_reason(document, 4)}")
+        else:
+            lines.append("No gaps.")
+        lines.append("")
+        return
+    unit = ""
+    depth = document["depth"]
+    if isinstance(depth, dict) and isinstance(depth.get("depth_unit"), str) and depth["depth_unit"]:
+        unit = f" {depth['depth_unit']}"
+    for gap in gaps:
+        count = int(gap["sample_end"]) - int(gap["sample_start"])
+        noun = "sample" if count == 1 else "samples"
+        lines.append(
+            f"### {gap['mnemonic']}, {float(gap['depth_at_start']):.2f} to "
+            f"{float(gap['depth_at_end']):.2f}{unit}, {count} {noun}"
+        )
+        lines.append(f"- Class: {_optional_words(GapClass, gap['class'])}")
+        if gap["class"] == GapClass.AMBIGUOUS.value:
+            lines.append(f"- Reason: {AMBIGUOUS_GAP_REASON}")
+        else:
+            lines.append(f"- Evidence: {gap['evidence']}")
+        lines.append(f"- Confidence: {gap['confidence']}")
+        lines.append(f"- Fill: {_optional_words(GapFillOutcome, gap['fill_outcome'])}")
+        lines.append("")
+
+
+def _review_version_section(lines: list[str], document: dict[str, object]) -> None:
+    """POLISH version and table names without underscores. D110."""
+
+    versions = document["versions"]
+    lines.append("## Versions")
+    lines.append(f"- POLISH: {versions['app']}")
+    for item in versions["in_force"]:
+        name = str(item["name"]).replace("_", " ")
+        lines.append(f"- {name}: {item['version']}")
+    lines.append("")
+
+
+def _review_unverified_section(lines: list[str], document: dict[str, object]) -> None:
+    """Not-verified files, each with its own sentence. D110."""
+
+    lines.append("## Not verified")
+    seen: list[str] = []
+    for item in document["not_verified"]:
+        name = str(item["file"])
+        if name in seen:
+            continue
+        seen.append(name)
+        sentence = _NOT_VERIFIED_SENTENCES.get(name)
+        if sentence is None:
+            lines.append(f"- {name}: not verified.")
+        else:
+            lines.append(f"- {sentence}")
+    lines.append("")
+
+
+def _review_missing_section(lines: list[str], document: dict[str, object]) -> None:
+    lines.append("## Not available from the engine")
+    missing = document["not_available_from_the_engine"]
+    if not missing:
+        lines.append("None.")
+    else:
+        for item in missing:
+            lines.append(f"- {item}")
+    lines.append("")
+
+
+def _review_run_section(lines: list[str], document: dict[str, object]) -> None:
+    """The Stages list, named with STAGE_NAMES. D100, D110."""
+
+    lines.append("## Stages")
+    for row in document["stages"]:
+        stage = int(row["stage"])
+        name = STAGE_NAMES[stage]
+        status = _stage_status_words(row["status"], stage)
+        if row["reason"]:
+            lines.append(f"- {name}: {status}. {row['reason']}")
+        else:
+            lines.append(f"- {name}: {status}")
+    lines.append("")
+

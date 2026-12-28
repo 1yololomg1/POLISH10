@@ -16,7 +16,7 @@ import pytest
 from PySide6 import QtWidgets
 
 from polish.decisions.session import save_session
-from polish.model.states import CurveRole, ValidationOutcome
+from polish.model.states import BlockType, CurveRole, ValidationOutcome
 from polish.model.words import words
 from polish.pipeline.run import run_well
 from polish.provenance.describe import build_report
@@ -120,7 +120,7 @@ def test_waiting_rows_name_the_kind_not_the_glossary_sentence(qapp, tmp_path: Pa
         waiting = text.split(wording.HEADING_WAITING, 1)[1].split(wording.HEADING_DEFERRED, 1)[0]
         assert "(Notice)" in waiting
         assert "(Question)" in waiting
-        assert "Recorded — no action required" not in text
+        assert words(BlockType.INFORMATIONAL) not in text
     finally:
         dispose(window)
 

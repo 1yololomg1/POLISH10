@@ -166,7 +166,7 @@ Applies to a finding. Rows: D86, UXC2. Wording is the UXC2 language table. The A
 
 | Value | Meaning | Rows | Preferred user-facing wording |
 |---|---|---|---|
-| `INFORMATIONAL` | A discrepancy that is recorded. It blocks export only until it is dispositioned. | D86, D79 | Recorded — no action required. Avoid "Warning" if nothing is wrong. |
+| `INFORMATIONAL` | A discrepancy that is recorded. It blocks export only until it is dispositioned. | D86, D79 | Notice: acknowledge or defer it before export. Avoid "Warning" if nothing is wrong. |
 | `AMBIGUOUS_INTERPRETATION` | An ambiguity that needs a recorded choice. It blocks export until it is dispositioned. A deferral is listed in the export. | D86, D79 | Your decision is required. Avoid "Error". |
 | `RULE_DEPENDENT_WARNING` | Processing stays ineligible until the user maps the curve explicitly, acknowledges that, or defers. | D86 | Map explicitly to continue this analysis. Avoid "Auto-fix". |
 | `SCIENTIFIC_PRECONDITION_FAILURE` | The method was declined. Disposition is `DECLINED_BY_POLISH`, set automatically. Export is not blocked. | D86, UXC7 | This method was not run. Avoid "Failed" or "try again". |
@@ -231,7 +231,7 @@ There is no action, parameter, or flag that overrides a structural or conformanc
 
 | Block type | User actions | Resulting disposition | Export effect | Preferred UI language (UXC2) |
 |---|---|---|---|---|
-| `INFORMATIONAL` | `ACKNOWLEDGE` · `DEFER` (reason) | `ACCEPTED` · `DEFERRED` | Blocks only until dispositioned | Recorded — no action required |
+| `INFORMATIONAL` | `ACKNOWLEDGE` · `DEFER` (reason) | `ACCEPTED` · `DEFERRED` | Blocks only until dispositioned | Notice: acknowledge or defer it before export |
 | `AMBIGUOUS_INTERPRETATION` | `CHOOSE_OPTION` (rationale) · `REJECT_PROPOSAL` (rationale) · `DEFER` (reason) | `RESOLVED` · `RESOLVED` · `DEFERRED` | Blocks until dispositioned; deferrals listed in the export | Your decision is required |
 | `RULE_DEPENDENT_WARNING` | `MAP_EXPLICITLY` (label) · `ACKNOWLEDGE` (processing stays ineligible) · `DEFER` (reason) | `RESOLVED` · `ACCEPTED` · `DEFERRED` | Blocks until dispositioned | Map explicitly to continue this analysis |
 | `SCIENTIFIC_PRECONDITION_FAILURE` | view only | `DECLINED_BY_POLISH`, set automatically | Does not block export; recorded in refusals | This method was not run |

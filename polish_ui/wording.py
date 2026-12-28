@@ -9,7 +9,17 @@ for a code.
 from __future__ import annotations
 
 from polish.model.states import BlockType, GapClass, IssueDisposition, SampleStatus, UserAction
-from polish.model.words import STAGE_NAMES, scope_sentence, structural_sentence, validation_wording, words
+from polish.model.words import (
+    STAGE_NAMES,
+    TRACE_RULE_WORDS,
+    TRACE_TABLE_WORDS,
+    scope_sentence,
+    structural_sentence,
+    trace_step_codes,
+    trace_step_sentence,
+    validation_wording,
+    words,
+)
 
 __all__ = [
     "ACTION_ORDER",
@@ -350,55 +360,6 @@ def values_left_off_log(count: int) -> str:
     if count == 1:
         return "1 value at or below zero is left off this log axis."
     return f"{count} values at or below zero are left off this log axis."
-
-
-# Stage 2 trace codes, in words. A code with no entry is shown as itself. D100, D31.
-TRACE_TABLE_WORDS = {
-    "shipped_mnemonics": "Shipped mnemonic table",
-    "local_mnemonics": "Local mnemonic table",
-    "unchanged_mnemonics": "Names kept as written",
-    "qualifier_tokens": "Qualifier token table",
-    "session_mapping": "Mapping recorded for this well",
-    "vendor_prefixes": "Vendor prefix table",
-    "stage_1": "Stage 1 depth",
-}
-TRACE_RULE_WORDS = {
-    "exact": "mnemonic as written",
-    "qualifier_split": "trailing qualifier removed",
-    "local_shipped_clash": "local name clashes with the shipped table",
-    "unchanged": "not offered for mapping",
-    "similarity": "near spelling",
-    "no_match": "no table entry",
-    "map_explicitly": "mapped for this well",
-    "prefix_strip_proposal": "prefix strip proposed",
-    "prefix_stripped": "prefix removed",
-    "index": "depth reference",
-}
-
-
-def _trace_name(book: dict[str, str], code: str) -> str:
-    """The words for one trace code. An unknown or blank entry stays the code. D100."""
-
-    text = book.get(code, "")
-    if text.strip() == "":
-        return code
-    return text
-
-
-def trace_step_sentence(table: str, entry: str, rule: str, applied: bool) -> str:
-    """One match-trace step in words. The codes stay on the tooltip. D31, D100, D105."""
-
-    state = "applied" if applied else "not applied"
-    table_words = _trace_name(TRACE_TABLE_WORDS, table)
-    rule_words = _trace_name(TRACE_RULE_WORDS, rule)
-    return f"{table_words}, {entry}, {rule_words}, {state}"
-
-
-def trace_step_codes(table: str, entry: str, rule: str, applied: bool) -> str:
-    """The trace codes for the tooltip: table, entry, rule, and whether it was applied. D100."""
-
-    state = "applied" if applied else "not applied"
-    return f"{table}, {entry}, {rule}, {state}"
 
 
 # Export review. D79, D83, D100, UXC10. Counts of one use "has" and "reason".
