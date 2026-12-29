@@ -91,7 +91,8 @@ class ValueAxis(pyqtgraph.AxisItem):
     onto later rows. The axis reserves one row per tick, so the plotting area
     keeps the height those rows do not use. A bare axis draws neither ticks
     nor numbers and reserves the same height, for an empty or hidden track.
-    A log axis prints plain numbers.
+    A log axis prints plain numbers. A log track with fewer than two log
+    ticks shows round values inside its range.
     """
 
     _MAX_TICKS = 3
@@ -105,9 +106,9 @@ class ValueAxis(pyqtgraph.AxisItem):
             self.setStyle(showValues=False)
 
     def logTickStrings(self, values, scale, spacing):
-        """Plain numbers on a log axis: 20 and 0.2, not scientific notation. D105, D110."""
+        """Plain numbers on a log axis: 20, 0.2, 100.2 and 1000000. D105, D110."""
 
-        return [format(10 ** value * scale, "g") for value in values]
+        return [format(10 ** value * scale, ".10g") for value in values]
 
     def reserve_for_separate_labels(self) -> None:
         """Reserve one row per value tick, drawn or not. D105.
@@ -138,11 +139,23 @@ class ValueAxis(pyqtgraph.AxisItem):
         return rect.adjusted(-margin, 0, margin, 0)
 
     def tickValues(self, minVal, maxVal, size):
-        """At most three major values. A bare axis draws none. Minor levels are not drawn. D105."""
+        """At most three major values. A bare axis draws none. Minor levels are not drawn. D105, D110.
+
+        A log axis whose first level has fewer than two values uses round
+        values inside the range, placed at their log10 positions.
+        """
 
         if self._bare:
             return []
         levels = super().tickValues(minVal, maxVal, size)
+        if self.logMode:
+            first = list(levels[0][1]) if levels else []
+            if len(first) < 2:
+                low, high = sorted((float(minVal), float(maxVal)))
+                rounded = _round_log_ticks(low, high)
+                if rounded:
+                    spacing = (rounded[1] - rounded[0]) if len(rounded) > 1 else None
+                    return [(spacing, _three_ticks(rounded, self._MAX_TICKS))]
         if not levels:
             return levels
         spacing, values = levels[0]
@@ -200,6 +213,48 @@ def _unit_label_row(axis: pyqtgraph.AxisItem) -> int:
     probe.setFont(axis.label.font())
     probe.setHtml("<span>m</span>")
     return int(probe.boundingRect().height())
+
+
+def _round_log_ticks(min_val: float, max_val: float) -> list[float]:
+    """Round linear values inside a log-axis range, as log10 positions. D105, D110.
+
+    The step is the largest of 1, 2 or 5 times a power of ten that puts at
+    least three values between 10**min_val and 10**max_val.
+    """
+
+    low = 10 ** min_val
+    high = 10 ** max_val
+    if not (math.isfinite(low) and math.isfinite(high) and 0.0 < low < high):
+        return []
+    span = high - low
+    exponent = math.floor(math.log10(span)) + 1
+    lowest = math.floor(math.log10(span)) - 16
+    while exponent >= lowest:
+        for mantissa in (5, 2, 1):
+            step = mantissa * (10 ** exponent)
+            linear = _values_on_step(low, high, step)
+            if len(linear) >= 3:
+                return [math.log10(value) for value in linear]
+        exponent -= 1
+    return []
+
+
+def _values_on_step(low: float, high: float, step: float) -> list[float]:
+    """Multiples of ``step`` that lie between ``low`` and ``high``, inclusive. D105, D110."""
+
+    if step <= 0.0 or not math.isfinite(step):
+        return []
+    start = math.ceil((low / step) - 1e-12)
+    stop = math.floor((high / step) + 1e-12)
+    if stop < start:
+        return []
+    values: list[float] = []
+    slack = abs(step) * 1e-12
+    for index in range(int(start), int(stop) + 1):
+        value = index * step
+        if value > 0.0 and (low - slack) <= value <= (high + slack):
+            values.append(value)
+    return values
 
 
 def _three_ticks(values: list[float], limit: int) -> list[float]:

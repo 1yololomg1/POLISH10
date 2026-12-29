@@ -313,7 +313,7 @@ narrow to hold it. A reviewer should weight scepticism accordingly.
 
 | ID | Decision | Source | Status |
 |---|---|---|---|
-| D110 | Review wording and version (P22e). INFORMATIONAL reads 'Notice: acknowledge or defer it before export', because such an item blocks export until it is answered. The review report's Markdown uses the glossary's words, as the window does; the JSON keeps the codes. Family ids, decision ids and engine messages stay as written. The report's 'Not done by POLISH' section lists what the tab of that name lists, with the same count. The version is 0.1.0, which marks the read-only milestone. | AC | NEW - owner AC, 28 Dec 2026. |
+| D110 | Review wording and version (P22e). INFORMATIONAL reads 'Notice: acknowledge or defer it before export', because such an item blocks export until it is answered. The review report's Markdown uses the glossary's words, as the window does; the JSON keeps the codes. Family ids, decision ids and engine messages stay as written. The report's 'Not done by POLISH' section lists what the tab of that name lists, with the same count. The version is 0.1.0, which marks the read-only milestone. | AC | NEW - owner AC, 28 Dec 2026. AMENDED by P22f: D110 also revises the informational sentence in the supplement's UXC2 table. A log track with fewer than two log ticks shows round values inside its range. |
 
 *(Register ends at D110. See the Count section below for verified tallies. The
 "44 decisions" figure in the four-pass review was an estimate stated as a count

@@ -2792,6 +2792,7 @@ Report in the standard format.
    Built with P22b (27 Dec 2026).
    Fixed in P22d (27 Dec 2026): the range on screen is clipped to the well, the strip names are readable, and the checkbox shows its whole range.
    Wording and scale numbers fixed in P22e (28 Dec 2026).
+   Narrow log scales and the 'Not done by POLISH' rows fixed in P22f (29 Dec 2026).
 
 **End of the read-only milestone.** This is where OD-19 (D16) gets answered for real: release here, or continue.
 

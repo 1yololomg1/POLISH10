@@ -926,11 +926,47 @@ def _family_line(family_id: object) -> str:
     return f"{record.display_name} ({family_id})"
 
 
+def _lead_capital(text: str) -> str:
+    """The first letter capitalised, and the rest left as written. D100, D110."""
+
+    if text == "":
+        return text
+    return text[0].upper() + text[1:]
+
+
+def _refusal_row(item: dict[str, object]) -> str:
+    """The refusal's wording, then its message. An empty part is left out. D106, D110."""
+
+    wording = item.get("wording")
+    message = item.get("message")
+    lead = wording if isinstance(wording, str) else ""
+    body = message if isinstance(message, str) else ""
+    if lead and body:
+        return f"{lead}: {body}"
+    if lead:
+        return lead
+    return body
+
+
+def _curve_row(names: str, reason: str, evidence: str) -> str:
+    """One not-validated row. An empty part is left out. D106, D110."""
+
+    lead = words(ValidationOutcome.NOT_ELIGIBLE)
+    if names:
+        lead = f"{lead}: {names}"
+    parts = [lead]
+    if reason:
+        parts.append(_lead_capital(reason))
+    if evidence:
+        parts.append(f"Evidence that would make them eligible: {evidence}")
+    return ". ".join(parts)
+
+
 def _declined_rows(document: dict[str, object]) -> list[str]:
-    """Rows the Not done by POLISH tab lists, from the review document. D106, D110.
+    """Rows the Not done by POLISH section lists, from the review document. D106, D110.
 
     Each refusal, one row for each distinct validity reason and evidence, and
-    each gap whose class is TOOL_ABSENCE_EVIDENCED.
+    each gap whose class is TOOL_ABSENCE_EVIDENCED. The count matches the tab.
     """
 
     rows: list[str] = []
@@ -938,7 +974,7 @@ def _declined_rows(document: dict[str, object]) -> list[str]:
     if isinstance(refusals, list):
         for item in refusals:
             if isinstance(item, dict):
-                rows.append(str(item["message"]))
+                rows.append(_refusal_row(item))
     grouped: dict[tuple[str, str], list[str]] = {}
     order: list[tuple[str, str]] = []
     ineligible = document["non_eligibility"]
@@ -960,12 +996,7 @@ def _declined_rows(document: dict[str, object]) -> list[str]:
     for key in order:
         reason, evidence = key
         names = ", ".join(name for name in grouped[key] if name)
-        parts = [names] if names else []
-        if reason:
-            parts.append(reason)
-        if evidence:
-            parts.append(evidence)
-        rows.append(": ".join(parts) if parts else words(ValidationOutcome.NOT_ELIGIBLE))
+        rows.append(_curve_row(names, reason, evidence))
     gaps = document["gap_inventory"]
     unit = ""
     depth = document["depth"]
@@ -983,7 +1014,7 @@ def _declined_rows(document: dict[str, object]) -> list[str]:
             if unit:
                 heading = f"{heading} {unit}"
             noun = "sample" if count == 1 else "samples"
-            rows.append(f"{heading}, {count} {noun}")
+            rows.append(f"Gap not filled: {heading}, {count} {noun}")
     return rows
 
 
