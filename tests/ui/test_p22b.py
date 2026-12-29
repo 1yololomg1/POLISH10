@@ -15,7 +15,7 @@ from pathlib import Path
 
 import jsonschema
 import pytest
-from PySide6 import QtGui, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
 import polish
 from polish.provenance.review import qc_image_path
@@ -634,15 +634,47 @@ def test_strip_header_is_coverage_header_high_and_meets_the_body(window, tmp_pat
         assembly.close()
 
 
-def test_interval_checkbox_shows_its_whole_range(window, qapp):
-    """At 1500x900 the checkbox is wide enough for a long foot range. D109, D100."""
+def _checkbox_sentence_fits(box: QtWidgets.QCheckBox) -> bool:
+    """True when the wrapped sentence lies inside the contents rectangle. D109."""
+
+    option = QtWidgets.QStyleOptionButton()
+    box.initStyleOption(option)
+    contents = box.style().subElementRect(
+        QtWidgets.QStyle.SubElement.SE_CheckBoxContents, option, box
+    )
+    bounds = box.fontMetrics().boundingRect(
+        contents,
+        int(QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.TextFlag.TextWordWrap),
+        box.text(),
+    )
+    return bounds.width() <= contents.width() and bounds.height() <= contents.height()
+
+
+def test_wrapped_checkbox_sentence_fits_its_contents(window, qapp, monkeypatch):
+    """At 26 px and 1500x900 the wrapped checkbox sentence fits its contents. D109, D100.
+
+    The previous check, sizeHint width against the box width, could not fail:
+    sizeHint returned the box's own width.
+    """
 
     window.resize(1500, 900)
     window.show()
     window.tabs.setCurrentWidget(window.export_panel)
+    font = QtGui.QFont(window.font())
+    font.setPixelSize(26)
+    window.export_panel.interval_box.setFont(font)
     qapp.processEvents()
     box = window.export_panel.interval_box
     box.setText(wording.interval_image_checkbox(12067.50, 12232.75, "FT"))
     qapp.processEvents()
-    assert box.sizeHint().width() <= box.width()
+    assert _checkbox_sentence_fits(box)
+
+    def one_line(width: int) -> int:
+        return box.fontMetrics().height()
+
+    monkeypatch.setattr(box, "heightForWidth", one_line)
+    box._fit_height()
+    box.setFixedHeight(box.minimumHeight())
+    qapp.processEvents()
+    assert _checkbox_sentence_fits(box) is False
     window.hide()

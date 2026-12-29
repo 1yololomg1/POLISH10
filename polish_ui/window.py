@@ -85,12 +85,13 @@ from polish_ui.theme import (
 )
 
 class ValueAxis(pyqtgraph.AxisItem):
-    """Bottom value axis whose numbers do not run together. D105.
+    """Bottom value axis whose numbers do not run together. D105, D110.
 
     At most three value ticks are drawn. Labels that would touch are moved
     onto later rows. The axis reserves one row per tick, so the plotting area
     keeps the height those rows do not use. A bare axis draws neither ticks
     nor numbers and reserves the same height, for an empty or hidden track.
+    A log axis prints plain numbers.
     """
 
     _MAX_TICKS = 3
@@ -102,6 +103,11 @@ class ValueAxis(pyqtgraph.AxisItem):
         self.setStyle(hideOverlappingLabels=False)
         if bare:
             self.setStyle(showValues=False)
+
+    def logTickStrings(self, values, scale, spacing):
+        """Plain numbers on a log axis: 20 and 0.2, not scientific notation. D105, D110."""
+
+        return [format(10 ** value * scale, "g") for value in values]
 
     def reserve_for_separate_labels(self) -> None:
         """Reserve one row per value tick, drawn or not. D105.
@@ -210,22 +216,23 @@ def _three_ticks(values: list[float], limit: int) -> list[float]:
 
 
 def _fit_numbers_inside(axis: pyqtgraph.AxisItem, text_specs: list) -> list:
-    """Move each number inside the axis width. Drop one wider than the track. D105.
+    """Move each number 2 px inside the axis width. Drop one that cannot fit. D105, D110.
 
-    A number that would cross the left edge starts at 0. One that would cross
-    the right edge ends at the axis width.
+    A number that would sit closer than 2 px to the left edge starts at 2.
+    One that would sit closer than 2 px to the right edge ends 2 px inside.
     """
 
     width = float(axis.geometry().width())
+    inset = 2.0
     fitted = []
     for rect, flags, text in text_specs:
-        if rect.width() > width:
+        if rect.width() > width - 2 * inset:
             continue
         moved = QtCore.QRectF(rect)
-        if moved.left() < 0:
-            moved.moveLeft(0)
-        if moved.right() > width:
-            moved.moveRight(width)
+        if moved.left() < inset:
+            moved.moveLeft(inset)
+        if moved.right() > width - inset:
+            moved.moveRight(width - inset)
         fitted.append((moved, flags, text))
     return fitted
 
@@ -2120,8 +2127,9 @@ class MainWindow(QtWidgets.QMainWindow):
     def _view_depths(self) -> tuple[float, float] | None:
         """The depth range the tracks show, clipped to the well, or none. D105, D109, UXC5.
 
-        None when no curve is shown, or when the view does not overlap the well.
-        The coverage frame still receives the unclipped view.
+        None when no curve is shown, when the view does not overlap the well,
+        or when the clipped range has no length. The coverage frame still
+        receives the unclipped view.
         """
 
         if not self._plots:
@@ -2137,7 +2145,7 @@ class MainWindow(QtWidgets.QMainWindow):
         view_high = float(max(rect.top(), rect.bottom()))
         clipped_low = max(view_low, well_low)
         clipped_high = min(view_high, well_high)
-        if clipped_low > clipped_high:
+        if clipped_low >= clipped_high:
             return None
         return clipped_low, clipped_high
 
