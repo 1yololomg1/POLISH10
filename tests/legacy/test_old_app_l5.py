@@ -309,6 +309,7 @@ def _host(frame: pd.DataFrame, info: dict, *, keep: bool = True):
         standardize_units_var=_Flag(False),
         depth_output_unit_var=_Flag("m"),
         resample_var=_Flag(False),
+        max_gap_ft_var=_Flag(50.0),
         null_value_var=_Flag("-999.25"),
         _depth_output_unit_user_chosen=False,
         _depth_output_setting_default=False,

@@ -42,6 +42,10 @@ _EXTRA = (
     "_should_standardize_curve_family",
     "standardize_fractional_curves_on_upload",
     "set_active_well",
+    "median_depth_step",
+    "readings_have_a_gap",
+    "gap_length_between_readings",
+    "gap_within_maximum",
     "resample_to_standard_spacing",
     "process_data_thread",
 )
@@ -74,6 +78,14 @@ def _load_extra() -> dict:
         # The compiled load checks must not ask about this machine's memory.
         "PSUTIL_AVAILABLE": False,
         "BETA_SYSTEM_AVAILABLE": False,
+        "_GAP_LENGTH_ROUNDING": 0.000001,
+        "format_max_gap_length": (
+            lambda max_gap_ft, metre_decimals=2: (
+                f"{int(round(float(max_gap_ft)))} ft ({float(max_gap_ft) * 0.3048:.1f} m)"
+                if metre_decimals == 1
+                else f"{int(round(float(max_gap_ft)))} ft ({float(max_gap_ft) * 0.3048:.2f} m)"
+            )
+        ),
         "LABEL_PROCESSED_DATA": "Processed Data",
         "LABEL_ORIGINAL_DATA": "Original Data",
         "LABEL_MISSING_DATA": "Missing Data",
@@ -233,7 +245,7 @@ def _prepare_report(host) -> None:
         "range_validation_var",
         "uncertainty_quantification_var",
         "large_gap_threshold_var",
-        "max_gap_var",
+        "max_gap_ft_var",
     ):
         if not hasattr(host, name):
             setattr(host, name, l5._Flag("off"))

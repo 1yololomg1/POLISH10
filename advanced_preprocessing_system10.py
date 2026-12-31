@@ -2496,7 +2496,8 @@ class AdvancedPreprocessingApplication(WellLoadingMixin, AppUIMixin):
         self.popup_figures = []  # Track figures in popup windows for cleanup
         
         # Initialize UI variables that are referenced in report generation
-        self.max_gap_var = tk.IntVar(value=500)
+        # 50 ft is LARGE_GAP_THRESHOLD_FT in petrophysics/constants.py.
+        self.max_gap_ft_var = tk.DoubleVar(value=50.0)
         self.gap_method_var = tk.StringVar(value="auto")
         self.physics_informed_var = tk.BooleanVar(value=True)
         self.multi_curve_var = tk.BooleanVar(value=True)
@@ -10920,6 +10921,32 @@ Your feedback contributes to software quality and reliability.
         finally:
             self._depth_output_setting_default = False
 
+    def _capture_run_gap_measure(self) -> None:
+        """Keep the loaded-file depth step and the Maximum Gap Size for this run.
+
+        The step is the median distance between depths after the depth-unit
+        choice and before resampling, in the processed depth unit.
+        """
+        if getattr(self, '_run_max_gap_ft', None) is None and hasattr(self, 'max_gap_ft_var'):
+            self._run_max_gap_ft = float(self.max_gap_ft_var.get())
+        frame = self.processed_data
+        column = None
+        if frame is not None:
+            if 'DEPT' in frame.columns:
+                column = 'DEPT'
+            else:
+                column = self._depth_column_name()
+        step = None
+        if frame is not None and column is not None and column in frame.columns:
+            step = median_depth_step(pd.to_numeric(frame[column], errors='coerce').to_numpy(dtype=float))
+        self._run_file_depth_step = step
+        unit = self._current_depth_unit()
+        self._run_depth_unit = unit
+        if getattr(self, '_run_max_gap_ft', None) is not None:
+            self._run_max_gap_in_unit = max_gap_limit_in_depth_unit(self._run_max_gap_ft, unit)
+        else:
+            self._run_max_gap_in_unit = None
+
     def _uniformize_data(self) -> None:
         """Rename/units and resampling are independent; resampling has its own switch."""
         if self.rename_curves_var.get() or self.standardize_units_var.get():
@@ -10930,6 +10957,10 @@ Your feedback contributes to software quality and reliability.
         # After unit standardization, before resampling and the gap thresholds
         # that are computed once this method returns.
         self._apply_chosen_depth_unit()
+
+        # File step and Maximum Gap Size are taken before resampling and kept
+        # for the rest of the run.
+        self._capture_run_gap_measure()
 
         resample_on = hasattr(self, 'resample_var') and self.resample_var.get()
         if resample_on:
@@ -10954,6 +10985,12 @@ Your feedback contributes to software quality and reliability.
             # Initialize processing pipeline. A refused start converts nothing.
             if self._initialize_processing_pipeline() is False:
                 return
+
+            # Read Maximum Gap Size once. The report of this run uses this length
+            # even if the slider moves afterwards.
+            self._run_max_gap_ft = float(self.max_gap_ft_var.get())
+            self._run_file_depth_step = None
+            self._resample_gap_joins = {}
             
             # Step 1: Depth Validation and Standardization
             if not self._validate_and_standardize_depth():
@@ -11005,8 +11042,10 @@ Your feedback contributes to software quality and reliability.
             self.log_processing(f"Depth Spacing: {depth_params['depth_spacing']} {unit}")
             self.log_processing(f"Scaling Ratio: {depth_params['spacing_ratio']:.2f}x")
             self.log_processing(f"Geological Gap Threshold: {depth_params['geological_gap_threshold']} pts ({depth_params['geological_gap_meters']:.1f} {unit})")
-            self.log_processing(f"Large Gap Threshold: {depth_params['large_gap_threshold']} pts ({depth_params['large_gap_meters']:.1f} {unit})")
-            self.log_processing(f"Max Gap Size: {depth_params['max_gap_size']} pts ({depth_params['max_gap_meters']:.1f} {unit})")
+            run_ft = getattr(self, '_run_max_gap_ft', None)
+            if run_ft is None:
+                run_ft = float(self.max_gap_ft_var.get())
+            self.log_processing(f"Max Gap Size: {format_max_gap_length(run_ft)}")
             self.log_processing("=" * 50)
             
             # Get UI parameters for gap filling
@@ -11019,14 +11058,6 @@ Your feedback contributes to software quality and reliability.
                 self.large_gap_treatment = self.large_gap_var.get()
             else:
                 self.large_gap_treatment = "formation_based"
-            
-            # Initialize gap_params once outside the loop with depth-aware values
-            gap_params = GapFillingParameters(
-                max_gap_size=depth_params['max_gap_size'],  # Use depth-aware max gap size
-                physics_informed=self.physics_informed_var.get(),
-                multi_curve_correlation=self.multi_curve_var.get(),
-                geological_gap_threshold=depth_params['geological_gap_threshold']  # Use depth-aware geological threshold
-            )
             
             # Prepare auxiliary curves once for all columns
             auxiliary_curves_dict = {}
@@ -11311,6 +11342,83 @@ Your feedback contributes to software quality and reliability.
                         f"{column}: {n_unbracketed} samples with no value above or "
                         "below them, not filled."
                     )
+                # Maximum Gap Size decides each whole gap, after the filler
+                # and before the measured-range rewrite.
+                depth_for_gaps = None
+                if 'DEPT' in self.processed_data.columns:
+                    depth_for_gaps = pd.to_numeric(self.processed_data['DEPT'], errors='coerce').to_numpy(dtype=float)
+                step = getattr(self, '_run_file_depth_step', None)
+                limit = getattr(self, '_run_max_gap_in_unit', None)
+                if (
+                    depth_for_gaps is not None
+                    and step is not None
+                    and limit is not None
+                    and len(depth_for_gaps) == len(np.asarray(filled_data))
+                ):
+                    discrete = scale_type == 'discrete'
+                    filled_before_limit = np.array(filled_data, dtype=float, copy=True)
+                    (
+                        filled_data,
+                        drawn_or_blanked,
+                        long_gaps,
+                        line_gaps,
+                        discrete_gaps,
+                        filled_gap_count,
+                    ) = apply_maximum_gap_limit(
+                        data, filled_data, depth_for_gaps, step, limit, discrete
+                    )
+                    unit = getattr(self, '_run_depth_unit', None) or self._current_depth_unit()
+                    limit_text = format_max_gap_length(getattr(self, '_run_max_gap_ft', 50.0))
+                    if long_gaps:
+                        self.log_processing(
+                            f"{column}: {format_gap_depth_ranges(long_gaps, depth_for_gaps, unit, limit_text, 'blank')}"
+                        )
+                    if line_gaps:
+                        self.log_processing(
+                            f"{column}: {format_gap_depth_ranges(line_gaps, depth_for_gaps, unit, kind='line')}"
+                        )
+                    if discrete_gaps:
+                        self.log_processing(
+                            f"{column}: {format_gap_depth_ranges(discrete_gaps, depth_for_gaps, unit, kind='discrete')}"
+                        )
+                    uncertainty = gap_result.get('uncertainty')
+                    confidence = gap_result.get('confidence')
+                    n_samples = len(np.asarray(filled_data))
+                    if not isinstance(uncertainty, np.ndarray) or len(uncertainty) != n_samples:
+                        uncertainty = np.full(n_samples, np.nan)
+                    else:
+                        uncertainty = np.array(uncertainty, dtype=float, copy=True)
+                    if not isinstance(confidence, np.ndarray) or len(confidence) != n_samples:
+                        confidence = np.full(n_samples, np.nan)
+                    else:
+                        confidence = np.array(confidence, dtype=float, copy=True)
+                    uncertainty[drawn_or_blanked] = np.nan
+                    confidence[drawn_or_blanked] = np.nan
+                    gap_result['uncertainty'] = uncertainty
+                    gap_result['confidence'] = confidence
+                    quality_metrics = gap_result.get('quality_metrics')
+                    if not isinstance(quality_metrics, dict):
+                        quality_metrics = {}
+                        gap_result['quality_metrics'] = quality_metrics
+                    quality_metrics['total_gaps_filled'] = filled_gap_count
+                    present_after_limit = int(np.sum(np.isfinite(np.asarray(filled_data, dtype=float))))
+                    quality_metrics['data_completeness'] = (
+                        (present_after_limit / n_samples) * 100.0 if n_samples else 0.0
+                    )
+                    filler_filled = (~np.isfinite(np.asarray(data, dtype=float))) & np.isfinite(filled_before_limit)
+                    still_filled = filler_filled & np.isfinite(np.asarray(filled_data, dtype=float)) & (~drawn_or_blanked)
+                    if np.any(still_filled):
+                        quality_metrics['average_confidence'] = float(np.nanmean(confidence[still_filled]))
+                    else:
+                        quality_metrics['average_confidence'] = None
+                    joins = getattr(self, '_resample_gap_joins', None) or {}
+                    join = joins.get(column, {'gaps': 0, 'depths': 0})
+                    quality_metrics['resample_gaps_joined'] = int(join.get('gaps', 0))
+                    quality_metrics['resample_depths_joined'] = int(join.get('depths', 0))
+                    quality_metrics['gaps_left_blank'] = len(long_gaps) + len(discrete_gaps)
+                    quality_metrics['gaps_filled_with_line'] = len(line_gaps)
+                    quality_metrics['line_points_filled'] = int(sum(g['end'] - g['start'] for g in line_gaps))
+                    quality_metrics['long_gaps_left_blank'] = len(long_gaps)
                 filled_data, _n_redone, range_log = redo_gaps_outside_measured_range(
                     data, filled_data, measured_min, measured_max, column
                 )
@@ -11706,13 +11814,23 @@ Your feedback contributes to software quality and reliability.
         report.append("╠" + "═" * 78 + "╣")
         report.append(f"║  Curves Processed: {total_curves:>6}        Overall Grade: {overall_grade:<20} ║")
         report.append(f"║  Total Data Points: {total_points:>6,}      Avg Completeness: {avg_completeness:>5.1f}%{' ' * 15} ║")
-        report.append(f"║  Gaps Filled: {total_gaps_filled:>6,}           Avg Denoise Quality: {denoise_cell}{' ' * 10} ║")
+        report.append(f"║  Points Filled: {total_gaps_filled:>6,}         Avg Denoise Quality: {denoise_cell}{' ' * 10} ║")
         report.append("╚" + "═" * 78 + "╝")
         report.append("")
         
         # === IMPROVEMENT 3: Add Depth-Aware Parameters Section ===
         depth_params = self.get_depth_aware_parameters()
         unit = depth_params.get('depth_unit', 'm')
+        processed_curve_results = [
+            result for result in (self.processing_results or {}).values() if isinstance(result, dict)
+        ]
+        if processed_curve_results and getattr(self, '_run_max_gap_ft', None) is not None:
+            report_max_gap_ft = float(self._run_max_gap_ft)
+        elif hasattr(self, 'max_gap_ft_var'):
+            report_max_gap_ft = float(self.max_gap_ft_var.get())
+        else:
+            report_max_gap_ft = float(depth_params.get('max_gap_ft', depth_params.get('max_gap_size', 50.0)))
+        report_max_gap_text = format_max_gap_length(report_max_gap_ft)
         report.append("DEPTH-AWARE PARAMETER CONFIGURATION")
         report.append("=" * 80)
         report.append(f"Depth Spacing: {depth_params['depth_spacing']} {unit}")
@@ -11720,8 +11838,7 @@ Your feedback contributes to software quality and reliability.
         report.append("")
         report.append("Adjusted Thresholds (Points | Physical Distance):")
         report.append(f"  Geological Gap Threshold:  {depth_params['geological_gap_threshold']:>4} pts | {depth_params['geological_gap_meters']:>6.1f} {unit}")
-        report.append(f"  Large Gap Threshold:       {depth_params['large_gap_threshold']:>4} pts | {depth_params['large_gap_meters']:>6.1f} {unit}")
-        report.append(f"  Max Gap Size:              {depth_params['max_gap_size']:>4} pts | {depth_params['max_gap_meters']:>6.1f} {unit}")
+        report.append(f"  Max Gap Size:              {report_max_gap_text}")
         report.append("")
         report.append("Filter Windows (Adjusted for depth spacing):")
         report.append(f"  Savitzky-Golay: {depth_params['savgol_window']} pts")
@@ -11763,10 +11880,18 @@ Your feedback contributes to software quality and reliability.
             geological_gaps_count += curve_geo_gaps
             data_error_gaps_count += curve_data_gaps
             
-            # Determine if curve was processed
-            if curve in self.processing_results:
+            # Determine if curve was processed. A renamed curve is stored
+            # under the processed name.
+            _loaded_name, processed_name = self._names_for_picked_curve(curve)
+            result = None
+            if processed_name in self.processing_results:
+                result = self.processing_results[processed_name]
+            elif curve in self.processing_results:
                 result = self.processing_results[curve]
-                gaps_filled = result.get('gap_filling', {}).get('quality_metrics', {}).get('total_gaps_filled', 0)
+            if isinstance(result, dict):
+                metrics = result.get('gap_filling', {}).get('quality_metrics', {})
+                gaps_filled = int(metrics.get('total_gaps_filled', 0) or 0)
+                gaps_filled += int(metrics.get('resample_gaps_joined', 0) or 0)
             else:
                 gaps_filled = 0
             
@@ -11814,7 +11939,7 @@ Your feedback contributes to software quality and reliability.
         report.append("")
         report.append("Gap Filling Results:")
         report.append(f"  Gaps Filled:                 {gaps_filled_count:>4} gaps")
-        report.append(f"  Gaps Preserved (geological): {gaps_skipped_count:>4} gaps")
+        report.append(f"  Gaps Left Blank:             {gaps_skipped_count:>4} gaps")
         report.append("")
         
         # Per-Curve Gap Table
@@ -11844,7 +11969,7 @@ Your feedback contributes to software quality and reliability.
         report.append("   Characteristics:")
         report.append("     • Short duration gaps (typically <100m)")
         report.append("     • Caused by: Tool failures, data transmission errors, sensor issues")
-        report.append("     • Processing: Should be filled using interpolation methods")
+        report.append("     • Processing: A gap is filled only when it is no longer than Maximum Gap Size")
         report.append("   Examples:")
         report.append("     • Tool malfunction: 5-50 point gaps")
         report.append("     • Data transmission glitch: 10-100 point gaps")
@@ -11856,7 +11981,7 @@ Your feedback contributes to software quality and reliability.
         report.append("   Characteristics:")
         report.append("     • Extended duration gaps (typically >100m)")
         report.append("     • Caused by: Intentional non-logging, cased holes, interval logging")
-        report.append("     • Processing: Should be preserved, NOT filled")
+        report.append("     • Processing: A gap is filled only when it is no longer than Maximum Gap Size")
         report.append("   Examples:")
         report.append("     • Cased hole sections: 200-1000+ point gaps")
         report.append("     • Interval logging (open hole only): 300-500 point gaps")
@@ -11871,12 +11996,12 @@ Your feedback contributes to software quality and reliability.
         threshold_m = depth_params['geological_gap_meters']
         report.append(f"  │   Step 2: IF gap_size >= {threshold_pts} points ({threshold_m:.1f}m):               │")
         report.append("  │            → Classify as: GEOLOGICAL FEATURE                    │")
-        report.append("  │            → Action: Preserve gap (do NOT fill)                 │")
+        report.append("  │            → Action: Fill only if no longer than Maximum Gap Size │")
         report.append("  │            → Quality: Exclude from error metrics                │")
         report.append("  │                                                                  │")
         report.append(f"  │   Step 3: ELSE (gap_size < {threshold_pts} points):                       │")
         report.append("  │            → Classify as: DATA ERROR                            │")
-        report.append("  │            → Action: Attempt to fill using interpolation        │")
+        report.append("  │            → Action: Fill only if no longer than Maximum Gap Size │")
         report.append("  │            → Quality: Include in error metrics                  │")
         report.append("  └─────────────────────────────────────────────────────────────────┘")
         report.append("")
@@ -11914,7 +12039,10 @@ Your feedback contributes to software quality and reliability.
             curve_info = loaded_record.get(curve, {})
             if not isinstance(curve_info, dict):
                 curve_info = {}
-            processing_result = self.processing_results.get(curve, {})
+            _loaded_name, processed_name = self._names_for_picked_curve(curve)
+            processing_result = self.processing_results.get(processed_name, {})
+            if not processing_result:
+                processing_result = self.processing_results.get(curve, {})
             
             report.append(f"\nCURVE: {curve}")
             report.append(f"  Type: {curve_info.get('curve_type', 'UNKNOWN')} (Confidence: {curve_info.get('type_confidence', 0.0):.2f})")
@@ -11943,7 +12071,35 @@ Your feedback contributes to software quality and reliability.
                 report.append(f"    Gaps Filled: {gap_metrics.get('total_gaps_filled', 0)}")
                 report.append(f"    Points Filled: {gap_metrics.get('total_points_filled', 0)}")
                 report.append(f"    Methods Used: {', '.join(gap_metrics.get('methods_used', []))}")
-                report.append(f"    Average Confidence: {gap_metrics.get('average_confidence', 0):.3f}")
+                average_confidence = gap_metrics.get('average_confidence', None)
+                if average_confidence is None:
+                    report.append("    Average Confidence: not measured")
+                else:
+                    report.append(f"    Average Confidence: {float(average_confidence):.3f}")
+                joined_gaps = int(gap_metrics.get('resample_gaps_joined', 0) or 0)
+                joined_depths = int(gap_metrics.get('resample_depths_joined', 0) or 0)
+                if joined_gaps:
+                    gap_word = 'gap' if joined_gaps == 1 else 'gaps'
+                    depth_word = 'depth' if joined_depths == 1 else 'depths'
+                    report.append(
+                        f"    Joined while resampling: {joined_gaps} {gap_word}, "
+                        f"{joined_depths} {depth_word}, straight line between readings"
+                    )
+                line_gaps = int(gap_metrics.get('gaps_filled_with_line', 0) or 0)
+                line_points = int(gap_metrics.get('line_points_filled', 0) or 0)
+                if line_gaps:
+                    gap_word = 'gap' if line_gaps == 1 else 'gaps'
+                    reading_word = 'reading' if line_points == 1 else 'readings'
+                    report.append(
+                        f"    Filled with a straight line: {line_gaps} {gap_word}, "
+                        f"{line_points} {reading_word}"
+                    )
+                blank_gaps = int(gap_metrics.get('long_gaps_left_blank', 0) or 0)
+                if blank_gaps:
+                    gap_word = 'gap' if blank_gaps == 1 else 'gaps'
+                    report.append(
+                        f"    Left blank: {blank_gaps} {gap_word} longer than {report_max_gap_text}"
+                    )
                 
                 # Calculate final completeness: use gap filling result if available, otherwise calculate from original stats
                 final_completeness = gap_metrics.get('data_completeness', 0)
@@ -11985,12 +12141,8 @@ Your feedback contributes to software quality and reliability.
         report.append("PROCESSING CONFIGURATION")
         report.append("=" * 80)
         report.append("Gap Filling Parameters:")
-        report.append(f"  Max Gap Size: {depth_params['max_gap_size']} points ({depth_params['max_gap_meters']:.1f} {unit})")
-        report.append(f"  Large Gap Threshold: {depth_params['large_gap_threshold']} points ({depth_params['large_gap_meters']:.1f} {unit})")
-        report.append(f"  Large Gap Treatment: {self.large_gap_var.get()}")
+        report.append(f"  Max Gap Size: {report_max_gap_text}")
         report.append(f"  Geological Gap Threshold: {depth_params['geological_gap_threshold']} points ({depth_params['geological_gap_meters']:.1f} {unit})")
-        report.append(f"  Method Priority: {self.gap_method_var.get()}")
-        report.append(f"  Physics-Informed: {self.physics_informed_var.get()}")
         report.append(f"  Multi-Curve Correlation: {self.multi_curve_var.get()}")
         report.append("")
         report.append("Denoising Parameters:")
@@ -12853,11 +13005,16 @@ Your feedback contributes to software quality and reliability.
             # Scale thresholds to maintain physical distances
             raw_geological = self.geological_gap_threshold_var.get()
             raw_large = self.large_gap_threshold_var.get()
-            raw_max = self.max_gap_var.get()
+            captured_ft = getattr(self, '_run_max_gap_ft', None)
+            if captured_ft is None:
+                raw_max_ft = float(self.max_gap_ft_var.get())
+            else:
+                raw_max_ft = float(captured_ft)
+            depth_unit = self._current_depth_unit()
             
             geological_points = max(1, int(np.ceil(raw_geological * spacing_ratio)))
             large_gap_points = max(1, int(np.ceil(raw_large * spacing_ratio)))
-            max_gap_points = max(1, int(np.ceil(raw_max * spacing_ratio)))
+            max_gap_in_unit = max_gap_limit_in_depth_unit(raw_max_ft, depth_unit)
             
             # Adjusted parameters
             adjusted = {
@@ -12867,7 +13024,8 @@ Your feedback contributes to software quality and reliability.
                 # Gap thresholds (scale to maintain same physical distance)
                 'geological_gap_threshold': geological_points,
                 'large_gap_threshold': large_gap_points,
-                'max_gap_size': max_gap_points,
+                'max_gap_size': raw_max_ft,
+                'max_gap_ft': raw_max_ft,
                 
                 # Filter windows (scale to maintain same physical smoothing distance)
                 'savgol_window': max(5, int(np.ceil(11 * spacing_ratio))),
@@ -12878,21 +13036,28 @@ Your feedback contributes to software quality and reliability.
                 # historical *_meters names; depth_unit says what to display.
                 'geological_gap_meters': geological_points * depth_spacing,
                 'large_gap_meters': large_gap_points * depth_spacing,
-                'max_gap_meters': max_gap_points * depth_spacing,
-                'depth_unit': self._current_depth_unit(),
+                'max_gap_meters': max_gap_in_unit,
+                'depth_unit': depth_unit,
             }
             
             return adjusted
             
         except Exception as e:
             self.log_processing(f"Error calculating depth-aware parameters: {e}")
-            # Return defaults
+            # Same keys as the normal result. Maximum gap is 50 ft (15.24 m).
             return {
                 'depth_spacing': 0.5,
                 'spacing_ratio': 1.0,
                 'geological_gap_threshold': 200,
                 'large_gap_threshold': 500,
-                'max_gap_size': 500,
+                'max_gap_size': 50.0,
+                'max_gap_ft': 50.0,
+                'savgol_window': 11,
+                'median_window': 5,
+                'bilateral_window': 10,
+                'geological_gap_meters': 100.0,
+                'large_gap_meters': 250.0,
+                'max_gap_meters': 15.24,
                 'depth_unit': 'm',
             }
 
@@ -13325,6 +13490,12 @@ Your feedback contributes to software quality and reliability.
                 decimals = max(_decimal_places(dmin), _decimal_places(spacing))
                 new_depth = np.round(dmin + np.arange(n) * spacing, decimals)
             resampled_df = pd.DataFrame({depth_column: new_depth})
+            original_depth = pd.to_numeric(self.processed_data[depth_column], errors='coerce').to_numpy(dtype=float)
+            # Direct resample calls (export tests, no run) keep interpolating
+            # as before. A run captures the step and the limit first.
+            step = getattr(self, '_run_file_depth_step', None)
+            gap_limit = getattr(self, '_run_max_gap_in_unit', None)
+            joins = {}
 
             for col in self.processed_data.columns:
                 if col == depth_column:
@@ -13343,8 +13514,36 @@ Your feedback contributes to software quality and reliability.
                 # a density tool run 4250-5326 ft in a 0-5359 ft hole) gets extrapolated
                 # to a fabricated value at every depth in the grid.
                 s_interp = s.reindex(s.index.union(new_depth)).interpolate(method='index', limit_area='inside')
-                resampled_df[col] = s_interp.reindex(new_depth).values
+                resampled = np.asarray(s_interp.reindex(new_depth).values, dtype=float)
 
+                joined_gaps = 0
+                joined_depths = 0
+                if step is not None and gap_limit is not None:
+                    original_values = pd.to_numeric(self.processed_data[col], errors='coerce').to_numpy(dtype=float)
+                    reading_depths = original_depth
+                    reading_values = original_values
+                    present = np.isfinite(reading_values) & np.isfinite(reading_depths)
+                    present_idx = np.flatnonzero(present)
+                    for left_i, right_i in zip(present_idx[:-1], present_idx[1:]):
+                        depth_above = float(reading_depths[int(left_i)])
+                        depth_below = float(reading_depths[int(right_i)])
+                        if not readings_have_a_gap(depth_above, depth_below, step):
+                            continue
+                        length = gap_length_between_readings(depth_above, depth_below, step)
+                        between = (new_depth > depth_above) & (new_depth < depth_below)
+                        if not gap_within_maximum(length, gap_limit):
+                            # A new depth that lands on a reading keeps that reading.
+                            resampled[between] = np.nan
+                            continue
+                        filled_between = between & np.isfinite(resampled)
+                        n_filled = int(np.sum(filled_between))
+                        if n_filled:
+                            joined_gaps += 1
+                            joined_depths += n_filled
+                resampled_df[col] = resampled
+                joins[col] = {'gaps': joined_gaps, 'depths': joined_depths}
+
+            self._resample_gap_joins = joins
             self.processed_data = resampled_df
             # Export reads this per well. It is a spacing, not a curve result.
             self.processing_results['resampled_spacing'] = recorded_spacing
@@ -16188,6 +16387,189 @@ def _spacing_preset_text(value, spacing_unit):
             rendered = rendered.rstrip("0").rstrip(".")
         return f"{rendered} in"
     return f"{value} {spacing_unit}"
+
+
+# 1 ft = 0.3048 m exactly. Gap length comparisons allow this rounding.
+_FEET_TO_METRES = 0.3048
+_GAP_LENGTH_ROUNDING = 0.000001
+
+
+def median_depth_step(depths):
+    """Median positive distance between consecutive depths.
+
+    Missing rows leave a larger jump; the median of a regularly sampled
+    well is still the file step.
+    """
+    values = np.asarray(depths, dtype=float)
+    values = values[np.isfinite(values)]
+    if values.size < 2:
+        return None
+    diffs = np.diff(values)
+    positive = diffs[np.isfinite(diffs) & (diffs > 0)]
+    if positive.size == 0:
+        return None
+    return float(np.median(positive))
+
+
+def readings_have_a_gap(depth_above, depth_below, step):
+    """True when two readings are at least one and a half steps apart."""
+    if step is None or step <= 0:
+        return False
+    separation = abs(float(depth_below) - float(depth_above))
+    return separation + 1e-15 >= 1.5 * float(step)
+
+
+def gap_length_between_readings(depth_above, depth_below, step):
+    """Distance between the two readings, less one step of the loaded file."""
+    return abs(float(depth_below) - float(depth_above)) - float(step)
+
+
+def gap_within_maximum(length, limit):
+    """A gap exactly as long as the limit is filled. Allow 0.000001 for rounding."""
+    return float(length) <= float(limit) + _GAP_LENGTH_ROUNDING
+
+
+def max_gap_limit_in_depth_unit(max_gap_ft, depth_unit):
+    """Convert the feet setting into the processed depth unit."""
+    feet = float(max_gap_ft)
+    if depth_unit == 'ft':
+        return feet
+    return feet * _FEET_TO_METRES
+
+
+def format_max_gap_length(max_gap_ft, metre_decimals=2):
+    """Feet and metres for logs and the report. The setting is a length in feet."""
+    feet = float(max_gap_ft)
+    metres = feet * _FEET_TO_METRES
+    if metre_decimals == 1:
+        return f"{int(round(feet))} ft ({metres:.1f} m)"
+    return f"{int(round(feet))} ft ({metres:.2f} m)"
+
+
+def bracketed_gaps(values, depths, step):
+    """Whole gaps between two readings, including jumps from missing rows.
+
+    Each item has the index of the reading above, the reading below, the
+    interior slice, the two depths, and the gap length.
+    """
+    values = np.asarray(values, dtype=float)
+    depths = np.asarray(depths, dtype=float)
+    present = np.isfinite(values) & np.isfinite(depths)
+    indices = np.flatnonzero(present)
+    gaps = []
+    if indices.size < 2 or step is None:
+        return gaps
+    for left_i, right_i in zip(indices[:-1], indices[1:]):
+        left_i = int(left_i)
+        right_i = int(right_i)
+        if not readings_have_a_gap(depths[left_i], depths[right_i], step):
+            continue
+        gaps.append({
+            'left': left_i,
+            'right': right_i,
+            'start': left_i + 1,
+            'end': right_i,
+            'depth_above': float(depths[left_i]),
+            'depth_below': float(depths[right_i]),
+            'length': gap_length_between_readings(depths[left_i], depths[right_i], step),
+            'value_above': float(values[left_i]),
+            'value_below': float(values[right_i]),
+        })
+    return gaps
+
+
+def straight_line_across_gap(gap, depths):
+    """Straight line between the reading above and the reading below."""
+    start = gap['start']
+    end = gap['end']
+    count = end - start
+    if count <= 0:
+        return np.asarray([], dtype=float)
+    left = gap['value_above']
+    right = gap['value_below']
+    position = np.arange(1, count + 1, dtype=float)
+    return left + (right - left) * (position / (count + 1))
+
+
+def apply_maximum_gap_limit(before, filled, depths, step, limit, discrete):
+    """Keep, line, or blank each whole gap after the filler has run.
+
+    Longer than the limit: blank all of it. Within the limit and completely
+    filled: keep it. Within the limit but not completely filled: a discrete
+    curve is blanked; any other curve is replaced with the straight line.
+    """
+    before_arr = np.asarray(before, dtype=float)
+    filled_arr = np.array(filled, dtype=float, copy=True)
+    depths_arr = np.asarray(depths, dtype=float)
+    long_gaps = []
+    line_gaps = []
+    discrete_gaps = []
+    drawn_or_blanked = np.zeros(filled_arr.size, dtype=bool)
+    for gap in bracketed_gaps(before_arr, depths_arr, step):
+        start = gap['start']
+        end = gap['end']
+        if end <= start:
+            # Missing file rows with no samples between the two readings.
+            if not gap_within_maximum(gap['length'], limit):
+                long_gaps.append(gap)
+            continue
+        interior = filled_arr[start:end]
+        completely_filled = bool(interior.size) and bool(np.all(np.isfinite(interior)))
+        if not gap_within_maximum(gap['length'], limit):
+            filled_arr[start:end] = np.nan
+            drawn_or_blanked[start:end] = True
+            long_gaps.append(gap)
+            continue
+        if completely_filled:
+            continue
+        if discrete:
+            filled_arr[start:end] = np.nan
+            drawn_or_blanked[start:end] = True
+            discrete_gaps.append(gap)
+            continue
+        filled_arr[start:end] = straight_line_across_gap(gap, depths_arr)
+        drawn_or_blanked[start:end] = True
+        line_gaps.append(gap)
+    filled_gaps = 0
+    for gap in bracketed_gaps(before_arr, depths_arr, step):
+        start = gap['start']
+        end = gap['end']
+        if end <= start:
+            continue
+        if np.all(np.isfinite(filled_arr[start:end])):
+            filled_gaps += 1
+    return filled_arr, drawn_or_blanked, long_gaps, line_gaps, discrete_gaps, filled_gaps
+
+
+def format_gap_depth_ranges(gaps, depths, unit, limit_text=None, kind='blank'):
+    """Log text for the first five gaps, then a count of the rest."""
+    depths_arr = np.asarray(depths, dtype=float)
+    pieces = []
+    for gap in gaps[:5]:
+        start = gap['start']
+        end = gap['end']
+        if end > start:
+            first = depths_arr[start]
+            last = depths_arr[end - 1]
+        else:
+            first = gap['depth_above']
+            last = gap['depth_below']
+        pieces.append(f"{first:g} to {last:g} {unit}")
+    listed = ', '.join(pieces)
+    extra = len(gaps) - 5
+    if extra > 0:
+        listed = f"{listed}, and {extra} more"
+    count = len(gaps)
+    noun = 'gap' if count == 1 else 'gaps'
+    if kind == 'line':
+        head = f"{count} {noun} filled with a straight line"
+    elif kind == 'discrete':
+        head = f"{count} discrete {noun} left blank"
+    else:
+        head = f"{count} {noun} longer than {limit_text} left blank"
+    if listed:
+        return f"{head}, {listed}."
+    return f"{head}."
 
 
 def keep_fills_with_data_on_both_sides(before, filled):

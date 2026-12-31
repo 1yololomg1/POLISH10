@@ -26,6 +26,7 @@ _EXTRA = (
     "_loaded_column_unit",
     "_unit_of_curve_on",
     "update_data_display",
+    "format_max_gap_length",
     "create_comprehensive_report",
     "plot_single_curve",
     "plot_single_curve_comparison",
@@ -63,6 +64,7 @@ def _load_extra() -> dict:
         "messagebox": l5._Messagebox(),
         "PetrophysicalConstants": PetrophysicalConstants,
         "PHYSICAL_CONSTANTS": PHYSICAL_CONSTANTS,
+        "_FEET_TO_METRES": 0.3048,
         "LABEL_PROCESSED_DATA": "Processed Data",
         "LABEL_ORIGINAL_DATA": "Original Data",
         "LABEL_UPPER_LEFT": "upper left",
@@ -323,7 +325,7 @@ def test_report_after_a_default_run_uses_the_loaded_record():
         "range_validation_var",
         "uncertainty_quantification_var",
         "large_gap_threshold_var",
-        "max_gap_var",
+        "max_gap_ft_var",
     ):
         if not hasattr(host, name):
             setattr(host, name, l5._Flag("off"))

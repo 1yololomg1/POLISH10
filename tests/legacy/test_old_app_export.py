@@ -63,6 +63,10 @@ _COMPANIONS = (
     "_depth_length_kind",
     "_exact_depth_spacing",
     "_convert_depth_spacing",
+    "median_depth_step",
+    "readings_have_a_gap",
+    "gap_length_between_readings",
+    "gap_within_maximum",
 )
 
 
@@ -88,6 +92,7 @@ def _load(name: str):
         "np": np,
         "pd": pd,
         "lasio": lasio,
+        "_GAP_LENGTH_ROUNDING": 0.000001,
     }
     exec(compile(module, str(_APP), "exec"), namespace)
     return namespace[name]

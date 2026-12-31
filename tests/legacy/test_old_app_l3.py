@@ -45,6 +45,10 @@ _NAMES = (
     "_apply_chosen_depth_unit",
     "_depth_spacing_in_depth_unit",
     "_apply_depth_spacing_unit_labels",
+    "median_depth_step",
+    "readings_have_a_gap",
+    "gap_length_between_readings",
+    "gap_within_maximum",
     "resample_to_standard_spacing",
     "_generate_las_text_from_dataframe",
 )
@@ -66,6 +70,7 @@ def _namespace() -> dict:
         "pd": pd,
         "os": os,
         "lasio": lasio,
+        "_GAP_LENGTH_ROUNDING": 0.000001,
     }
     exec(compile(module, str(_APP), "exec"), namespace)
     return namespace

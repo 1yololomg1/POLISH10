@@ -317,7 +317,7 @@ def test_spacing_callbacks_show_a_dash_until_the_entry_is_numeric():
 
     labels = {name: _Label() for name in ("gap", "large", "geo")}
     host = SimpleNamespace(
-        max_gap_var=_Boom(),
+        max_gap_ft_var=_Boom(),
         large_gap_threshold_var=_Boom(),
         geological_gap_threshold_var=_Boom(),
         depth_spacing_var=_Boom(),
@@ -342,14 +342,14 @@ def test_spacing_callbacks_show_a_dash_until_the_entry_is_numeric():
         def get(self):
             return self._value
 
-    host.max_gap_var = _Value(10)
+    host.max_gap_ft_var = _Value(10)
     host.large_gap_threshold_var = _Value(20)
     host.geological_gap_threshold_var = _Value(30)
     host.depth_spacing_var = _Value(0.5)
     ns["update_gap_label"]()
     ns["update_large_gap_physical"]()
     ns["update_geo_gap_label"]()
-    assert labels["gap"].text == "10 pts (5.0 m)"
+    assert labels["gap"].text == "10 ft (3.0 m)"
     assert labels["large"].text == "points (10.0 m)"
     assert labels["geo"].text == "30 pts (15.0 m)"
 
@@ -358,6 +358,7 @@ def test_spacing_callbacks_show_a_dash_until_the_entry_is_numeric():
             raise ValueError("not a number")
 
     host.depth_spacing_var = _BadNumber()
+    host.max_gap_ft_var = _BadNumber()
     ns["update_gap_label"]()
     ns["update_large_gap_physical"]()
     ns["update_geo_gap_label"]()

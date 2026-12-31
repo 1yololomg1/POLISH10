@@ -178,6 +178,13 @@ _PIPELINE = _compile(
         "warnings": l5.warnings,
         "BETA_SYSTEM_AVAILABLE": False,
         "GapFillingParameters": GapFillingParameters,
+        "format_max_gap_length": (
+            lambda max_gap_ft, metre_decimals=2: (
+                f"{int(round(float(max_gap_ft)))} ft ({float(max_gap_ft) * 0.3048:.1f} m)"
+                if metre_decimals == 1
+                else f"{int(round(float(max_gap_ft)))} ft ({float(max_gap_ft) * 0.3048:.2f} m)"
+            )
+        ),
     },
 )
 
