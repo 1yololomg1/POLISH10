@@ -28,6 +28,7 @@ _APP = Path(__file__).resolve().parents[2] / "advanced_preprocessing_system10.py
 _NAMES = (
     "_comparison_legend_key",
     "_legend_artist_hit",
+    "_comparison_legend_hit",
     "_toggle_comparison_legend_entry",
     "_connect_comparison_legend_toggle",
     "draw_log_3d",

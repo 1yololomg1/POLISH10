@@ -8636,6 +8636,8 @@ Your feedback contributes to software quality and reliability.
             self.fig._comparison_legend = legend
             self.fig._comparison_plot_objects = plot_objects
             self.fig._comparison_ax = ax
+            ax.format_coord = _curve_value_readout(
+                y_label, depth, [('Original', original_plot), ('Processed', processed_plot)])
             
             # Drop the handler connected on the first drawing and keep one.
             _connect_comparison_legend_toggle(self.fig)
@@ -8687,6 +8689,9 @@ Your feedback contributes to software quality and reliability.
             ax.legend(loc='best', fontsize=10)
             ax.grid(True, alpha=0.3)
             self.apply_depth_axis(ax, depth, label=y_label)
+            ax.format_coord = _curve_value_readout(
+                y_label, depth,
+                [('Original', self._convert_nulls_to_nan(np.asarray(original, dtype=float)))])
             
             # Statistics box
             valid_orig = original[~np.isnan(original)]
@@ -15196,25 +15201,35 @@ Your feedback contributes to software quality and reliability.
                 pd.to_numeric(pd.Series(result['final_data']),
                               errors='coerce').to_numpy(dtype=float))
 
-            ax.plot(original, depth, 'r-', alpha=0.7, label='Original', linewidth=1)
-            ax.plot(processed, depth, 'b-', alpha=0.9, label='Processed', linewidth=2)
+            line_orig = ax.plot(original, depth, 'r-', alpha=0.7, label='Original', linewidth=1)[0]
+            line_proc = ax.plot(processed, depth, 'b-', alpha=0.9, label='Processed', linewidth=2)[0]
+            fig._comparison_plot_objects = {'original': line_orig, 'processed': line_proc}
+            readings = [('Original', original), ('Processed', processed)]
         else:
             depth = self._get_depth_for_frame(self.current_data)
             data = self._convert_nulls_to_nan(
                 pd.to_numeric(self.current_data[loaded_name],
                               errors='coerce').to_numpy(dtype=float))
             ax.plot(data, depth, 'r-', label='Original', linewidth=1.5)
+            readings = [('Original', data)]
 
         # The depth axis spans the full grid of the frame being plotted. Without
         # this, autoscale collapses onto the interval where the curve happens to
         # hold finite values, hiding where that interval sits in the well.
         drawn = self.processed_data if result is not None and self.processed_data is not None else self.current_data
-        self.apply_depth_axis(ax, depth, label=self._depth_axis_label_for_frame(drawn))
+        depth_label = self._depth_axis_label_for_frame(drawn)
+        self.apply_depth_axis(ax, depth, label=depth_label)
+        ax.format_coord = _curve_value_readout(depth_label, depth, readings)
 
         ax.set_title(f"Comparison: {curve}", fontsize=14, fontweight='bold')
         ax.set_xlabel(f"{curve}")
         ax.grid(True, alpha=0.3)
-        ax.legend()
+        if result is not None:
+            fig._comparison_legend = ax.legend(title='Click a name to bring it to the front')
+            _put_comparison_line_in_front(fig, 'processed')
+            _connect_comparison_bring_to_front(fig)
+        else:
+            ax.legend()
         fig.tight_layout()
     
     def _plot_multi_curve_popup(self, fig):
@@ -16254,38 +16269,47 @@ def _legend_artist_hit(artist, event):
     return bool(extent.contains(event.x, event.y))
 
 
+def _comparison_legend_hit(figure, event):
+    """The comparison-legend entry the click is on, as (key, handle).
+
+    (None, None) when the click misses every entry's text and handle.
+    """
+    objects = getattr(figure, "_comparison_plot_objects", None)
+    legend = getattr(figure, "_comparison_legend", None)
+    if not objects or legend is None:
+        return None, None
+    try:
+        inside_legend = bool(legend.contains(event)[0])
+    except Exception:
+        inside_legend = False
+    if not inside_legend:
+        return None, None
+    handles = getattr(legend, "legend_handles", ())
+    for handle, text in zip(handles, legend.get_texts()):
+        key = _comparison_legend_key(text.get_text())
+        if key is None or key not in objects:
+            continue
+        if _legend_artist_hit(handle, event) or _legend_artist_hit(text, event):
+            return key, handle
+    return None, None
+
+
 def _toggle_comparison_legend_entry(figure, event):
     """Toggle only the comparison-legend entry the click hits.
 
     A click that misses every entry's text and handle changes nothing.
     Returns True when an entry's visibility changed.
     """
-    objects = getattr(figure, "_comparison_plot_objects", None)
-    legend = getattr(figure, "_comparison_legend", None)
-    if not objects or legend is None:
+    key, handle = _comparison_legend_hit(figure, event)
+    if key is None:
         return False
-    try:
-        inside_legend = bool(legend.contains(event)[0])
-    except Exception:
-        inside_legend = False
-    if not inside_legend:
-        return False
-    handles = getattr(legend, "legend_handles", ())
-    texts = legend.get_texts()
-    for handle, text in zip(handles, texts):
-        key = _comparison_legend_key(text.get_text())
-        if key is None or key not in objects:
-            continue
-        if not (_legend_artist_hit(handle, event) or _legend_artist_hit(text, event)):
-            continue
-        artist = objects[key]
-        visible = not artist.get_visible()
-        artist.set_visible(visible)
-        if hasattr(handle, "set_alpha"):
-            handle.set_alpha(1.0 if visible else 0.3)
-        figure.canvas.draw_idle()
-        return True
-    return False
+    artist = figure._comparison_plot_objects[key]
+    visible = not artist.get_visible()
+    artist.set_visible(visible)
+    if hasattr(handle, "set_alpha"):
+        handle.set_alpha(1.0 if visible else 0.3)
+    figure.canvas.draw_idle()
+    return True
 
 
 def _connect_comparison_legend_toggle(figure):
@@ -16303,6 +16327,69 @@ def _connect_comparison_legend_toggle(figure):
         lambda event: _toggle_comparison_legend_entry(figure, event),
     )
     return figure._comparison_legend_cid
+
+
+def _put_comparison_line_in_front(figure, front_key):
+    """Draw one comparison line over the other. Both stay visible.
+
+    The line in front is the thicker one and its name is bold in the legend.
+    Lines start at zorder 2 in matplotlib, so 2 and 3 keep them above the grid.
+    """
+    objects = figure._comparison_plot_objects
+    legend = figure._comparison_legend
+    for handle, text in zip(legend.legend_handles, legend.get_texts()):
+        key = _comparison_legend_key(text.get_text())
+        if key not in objects:
+            continue
+        in_front = key == front_key
+        objects[key].set_zorder(3 if in_front else 2)
+        for line in (objects[key], handle):
+            line.set_linewidth(2 if in_front else 1)
+            line.set_alpha(0.9 if in_front else 0.7)
+        text.set_fontweight("bold" if in_front else "normal")
+
+
+def _connect_comparison_bring_to_front(figure):
+    """Left-clicking Original or Processed in the legend puts that line in front.
+
+    The connection belongs to the figure, so it still works on the window's
+    canvas, which is made after the plot is drawn.
+    """
+    def on_press(event):
+        if event.button != 1:
+            return
+        key, _handle = _comparison_legend_hit(figure, event)
+        if key is not None:
+            _put_comparison_line_in_front(figure, key)
+            figure.canvas.draw_idle()
+
+    figure.canvas.mpl_connect("button_press_event", on_press)
+
+
+def _curve_value_readout(depth_label, depth, curves):
+    """Build the toolbar text for a depth plot: the curves' own values.
+
+    matplotlib writes the pointer's position there, which reads like a
+    measurement and is not one. This writes the reading nearest the pointer's
+    depth, with that reading's own depth. ``curves`` is a list of
+    (name, values) on the same rows as ``depth``. A missing reading is called
+    blank. Nothing is interpolated.
+    """
+    rows = np.asarray(depth, dtype=float)
+    known = np.flatnonzero(np.isfinite(rows))
+    known_depth = rows[known]
+
+    def readout(_x, y):
+        if known.size == 0 or not known_depth.min() <= y <= known_depth.max():
+            return f"{depth_label}: {y:.2f}   no readings here"
+        row = known[np.argmin(np.abs(known_depth - y))]
+        parts = [f"{depth_label}: {rows[row]:.2f}"]
+        for name, values in curves:
+            value = float(values[row])
+            parts.append(f"{name}: {value:.5g}" if np.isfinite(value) else f"{name}: blank")
+        return "   ".join(parts)
+
+    return readout
 
 
 def draw_log_3d(
