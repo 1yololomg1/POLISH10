@@ -11432,6 +11432,9 @@ Your feedback contributes to software quality and reliability.
                 present_before = int(np.sum(~np.isnan(np.asarray(data, dtype=float))))
                 present_after = int(np.sum(~np.isnan(np.asarray(filled_data, dtype=float))))
                 quality_metrics['total_points_filled'] = max(0, present_after - present_before)
+                run_ft = getattr(self, '_run_max_gap_ft', None)
+                if run_ft is not None:
+                    quality_metrics['max_gap_ft'] = float(run_ft)
                 
                 # Step 3: Scale-aware denoising
                 self.log_processing(f"Scale-aware denoising for {column}...")
@@ -11824,8 +11827,14 @@ Your feedback contributes to software quality and reliability.
         processed_curve_results = [
             result for result in (self.processing_results or {}).values() if isinstance(result, dict)
         ]
-        if processed_curve_results and getattr(self, '_run_max_gap_ft', None) is not None:
-            report_max_gap_ft = float(self._run_max_gap_ft)
+        stored_max_gap_ft = None
+        for result in processed_curve_results:
+            metrics = ((result.get('gap_filling') or {}).get('quality_metrics') or {})
+            if isinstance(metrics, dict) and metrics.get('max_gap_ft') is not None:
+                stored_max_gap_ft = float(metrics['max_gap_ft'])
+                break
+        if stored_max_gap_ft is not None:
+            report_max_gap_ft = stored_max_gap_ft
         elif hasattr(self, 'max_gap_ft_var'):
             report_max_gap_ft = float(self.max_gap_ft_var.get())
         else:
@@ -16479,7 +16488,11 @@ def bracketed_gaps(values, depths, step):
 
 
 def straight_line_across_gap(gap, depths):
-    """Straight line between the reading above and the reading below."""
+    """Straight line between the reading above and the reading below.
+
+    Each value is placed by its depth, so a missing file row does not
+    bend the line.
+    """
     start = gap['start']
     end = gap['end']
     count = end - start
@@ -16487,16 +16500,25 @@ def straight_line_across_gap(gap, depths):
         return np.asarray([], dtype=float)
     left = gap['value_above']
     right = gap['value_below']
-    position = np.arange(1, count + 1, dtype=float)
-    return left + (right - left) * (position / (count + 1))
+    depth_above = float(gap['depth_above'])
+    depth_below = float(gap['depth_below'])
+    span = depth_below - depth_above
+    depths_arr = np.asarray(depths, dtype=float)
+    interior = depths_arr[start:end]
+    if span == 0.0:
+        return np.full(count, left, dtype=float)
+    fraction = (interior - depth_above) / span
+    return left + (right - left) * fraction
 
 
 def apply_maximum_gap_limit(before, filled, depths, step, limit, discrete):
     """Keep, line, or blank each whole gap after the filler has run.
 
-    Longer than the limit: blank all of it. Within the limit and completely
-    filled: keep it. Within the limit but not completely filled: a discrete
-    curve is blanked; any other curve is replaced with the straight line.
+    Two readings with no blank row between them are never counted or
+    logged as a gap. Longer than the limit: blank all of it. Within the
+    limit and completely filled: keep it. Within the limit but not
+    completely filled: a discrete curve is blanked; any other curve is
+    replaced with the straight line.
     """
     before_arr = np.asarray(before, dtype=float)
     filled_arr = np.array(filled, dtype=float, copy=True)
@@ -16509,9 +16531,7 @@ def apply_maximum_gap_limit(before, filled, depths, step, limit, discrete):
         start = gap['start']
         end = gap['end']
         if end <= start:
-            # Missing file rows with no samples between the two readings.
-            if not gap_within_maximum(gap['length'], limit):
-                long_gaps.append(gap)
+            # No blank row between the two readings: not a gap on this grid.
             continue
         interior = filled_arr[start:end]
         completely_filled = bool(interior.size) and bool(np.all(np.isfinite(interior)))

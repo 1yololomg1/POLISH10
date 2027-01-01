@@ -7,7 +7,7 @@ button path. Synthetic wells only.
 Structure:
 - _compile loads methods, module functions, and the zone and scale classes.
 - _host builds a stand-in with the real fillers and a made-up well.
-- Tests 1-9, 11, 13-16 run process_data_thread and read the processed curve.
+- Tests 1-9, 11, 13-22 run process_data_thread and read the processed curve.
 - Tests 10 and 12 build the Gap Filling tab and read the widgets.
 """
 
@@ -949,3 +949,197 @@ def test_16_report_keeps_the_length_used_for_the_run():
         pytest.fail("report does not keep 50 ft (15.24 m) after the slider moved")
     if "120 ft" in report:
         pytest.fail("report followed the slider to 120 ft")
+
+
+_L10B_ROWS = 3000
+
+
+def _well_3000(**kwargs) -> tuple[pd.DataFrame, dict]:
+    kwargs.setdefault("rows", _L10B_ROWS)
+    kwargs.setdefault("gap_len", 0)
+    return _well(**kwargs)
+
+
+def _blank_rows(frame: pd.DataFrame, start: int, end: int) -> pd.DataFrame:
+    out = frame.copy()
+    out.loc[start:end, "RHOB"] = np.nan
+    return out
+
+
+def _drop_rows(frame: pd.DataFrame, start: int, end: int) -> pd.DataFrame:
+    keep = np.ones(len(frame), dtype=bool)
+    keep[start : end + 1] = False
+    return frame.loc[keep].reset_index(drop=True)
+
+
+def _log_text(host) -> str:
+    return "\n".join(host._log)
+
+
+def _equip_well_switch(host) -> None:
+    host.handle_ui_error = lambda *_a, **_k: None
+    host.update_well_list_display = lambda: None
+    host.update_curve_options = lambda: None
+    host.update_data_display = lambda: None
+    host._update_well_info_display = lambda: None
+    host.cohort_listbox = None
+    host.well_listbox = None
+
+
+def test_17_resampled_complete_curve_is_not_logged_as_blank_gaps():
+    frame, info = _well_3000()
+    host = _host(
+        frame,
+        info,
+        max_gap_ft=2.0,
+        resample=True,
+        spacing=1.0,
+        spacing_unit="m",
+    )
+    _run(host)
+    report = _report(host)
+    block = _curve_block(report, "RHOB")
+    if "Left blank" in block:
+        pytest.fail(f"complete resampled curve reports a blank gap:\n{block}")
+    if "Left blank" in _log_text(host):
+        pytest.fail(f"complete resampled curve logs a blank gap:\n{_log_text(host)[-2000:]}")
+
+
+def test_18_two_blank_stretches_resampled_to_1m_are_two_left_blank_gaps():
+    frame, info = _well_3000()
+    frame = _blank_rows(frame, 1000, 1899)
+    frame = _blank_rows(frame, 2500, 2502)
+    host = _host(
+        frame,
+        info,
+        max_gap_ft=2.0,
+        resample=True,
+        spacing=1.0,
+        spacing_unit="m",
+    )
+    _run(host)
+    report = _report(host)
+    block = _curve_block(report, "RHOB")
+    wanted = "Left blank: 2 gaps longer than 2 ft (0.61 m)"
+    if wanted not in block:
+        pytest.fail(f"expected {wanted!r}:\n{block}")
+
+
+def test_19_spacing_change_without_blanks_is_not_a_left_blank_gap():
+    index = np.arange(_L10B_ROWS, dtype=float)
+    depths = np.concatenate(
+        [
+            1000.0 + 0.5 * np.arange(1000, dtype=float),
+            1500.0 + 0.1 * np.arange(2000, dtype=float),
+        ]
+    )
+    frame = pd.DataFrame(
+        {
+            "DEPT": depths,
+            "GR": _gr_formula(index),
+            "RHOB": _rhob_formula(index),
+        }
+    )
+    info = {
+        "DEPT": l5._entry("M", "DEPTH_MEASURED", "Depth"),
+        "GR": l5._entry("GAPI", "GAMMA_RAY_TOTAL", "Gamma ray"),
+        "RHOB": l5._entry("G/C3", "DENSITY", "Bulk density"),
+    }
+    host = _host(frame, info, max_gap_ft=1.0, resample=False)
+    _run(host)
+    report = _report(host)
+    block = _curve_block(report, "RHOB")
+    if "Left blank" in block:
+        pytest.fail(f"spacing change with no blanks reports a blank gap:\n{block}")
+    if "Left blank" in _log_text(host):
+        pytest.fail(f"spacing change with no blanks logs a blank gap:\n{_log_text(host)[-2000:]}")
+
+
+def test_20_missing_file_rows_count_only_after_resampling():
+    frame, info = _well_3000()
+    frame = _drop_rows(frame, 1000, 1099)
+    host = _host(frame, info, max_gap_ft=50.0, resample=False)
+    _run(host)
+    report = _report(host)
+    block = _curve_block(report, "RHOB")
+    if "Left blank" in block:
+        pytest.fail(f"missing rows with no resample report a blank gap:\n{block}")
+
+    host = _host(
+        frame,
+        info,
+        max_gap_ft=50.0,
+        resample=True,
+        spacing=0.5,
+        spacing_unit="m",
+    )
+    _run(host)
+    report = _report(host)
+    block = _curve_block(report, "RHOB")
+    if "Left blank: 1 gap" not in block:
+        pytest.fail(f"resampled missing rows should leave 1 gap blank:\n{block}")
+
+
+def test_21_each_well_keeps_the_limit_its_run_used():
+    frame, info = _well_3000()
+    frame = _blank_rows(frame, 1000, 1099)
+
+    first = _host(frame, info, max_gap_ft=50.0)
+    _equip_well_switch(first)
+    _run(first)
+    first.active_well_id = "WELL_A"
+    first.well_datasets = {"WELL_A": first._dataset_from_current_state("well_a.las")}
+
+    second = _host(frame, info, max_gap_ft=20.0)
+    _equip_well_switch(second)
+    _run(second)
+    first.well_datasets["WELL_B"] = second._dataset_from_current_state("well_b.las")
+    first.max_gap_ft_var.set(20.0)
+    first._run_max_gap_ft = 20.0
+
+    first.set_active_well("WELL_A")
+    report_a = _report(first)
+    block_a = _curve_block(report_a, "RHOB")
+    if "Left blank:" not in block_a or "50 ft (15.24 m)" not in block_a:
+        pytest.fail(f"first well lost its 50 ft limit:\n{block_a}")
+    if report_a.count("Max Gap Size:") < 2:
+        pytest.fail(f"first well report is missing a Max Gap Size line:\n{report_a}")
+    if report_a.count("50 ft (15.24 m)") < 3:
+        pytest.fail(f"first well report does not keep 50 ft (15.24 m):\n{report_a}")
+    if "20 ft" in report_a:
+        pytest.fail(f"first well report followed the second well to 20 ft:\n{report_a}")
+
+    first.set_active_well("WELL_B")
+    report_b = _report(first)
+    block_b = _curve_block(report_b, "RHOB")
+    if "Left blank:" not in block_b or "20 ft (6.10 m)" not in block_b:
+        pytest.fail(f"second well lost its 20 ft limit:\n{block_b}")
+    if report_b.count("20 ft (6.10 m)") < 3:
+        pytest.fail(f"second well report does not keep 20 ft (6.10 m):\n{report_b}")
+    if "50 ft" in report_b:
+        pytest.fail(f"second well report followed the first well to 50 ft:\n{report_b}")
+
+
+def test_22_straight_line_follows_depth_when_rows_are_missing():
+    index = np.arange(_L10B_ROWS, dtype=float)
+    frame, info = _well_3000()
+    frame["RHOB"] = 2.0 + 0.0005 * index
+    frame = _blank_rows(frame, 1000, 1059)
+    frame = _drop_rows(frame, 1010, 1039)
+    host = _host(frame, info, max_gap_ft=50.0, resample=False)
+    _run(host)
+    depths = host.processed_data["DEPT"].to_numpy(dtype=float)
+    values = _rhob(host)
+    original_index = np.rint((depths - _START_M) / _STEP_M).astype(int)
+    filled_mask = ((original_index >= 1000) & (original_index <= 1009)) | (
+        (original_index >= 1040) & (original_index <= 1059)
+    )
+    filled = values[filled_mask]
+    if filled.size != 30:
+        pytest.fail(f"expected 30 filled readings, found {filled.size}")
+    expected = 2.0 + 0.0005 * original_index[filled_mask]
+    if not np.all(np.isfinite(filled)):
+        pytest.fail("a remaining gap reading is still blank")
+    worst = float(np.max(np.abs(filled - expected)))
+    if worst > 0.0001:
+        pytest.fail(f"straight line differs from the depth formula by {worst}")
